@@ -9,6 +9,16 @@
   const longFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   let timers = [];
 
+  // --- Crossing Guide link (delete this block and the link in index.html to remove it) ---
+  {
+    const link = document.getElementById('crossings-link');
+    if (link) {
+      link.href = `${location.protocol}//${location.hostname}:3230/`;
+      link.hidden = false;
+    }
+  }
+  // --- end Crossing Guide link ---
+
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(props || {})) {

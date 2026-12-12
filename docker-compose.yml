@@ -9,6 +9,7 @@
 #   apps  Quick Tool Box (port 3210), Open WebUI chat (port 8080), and the helpers they use:
 #         Kokoro voices, Docling document reader, SearXNG web search (these only listen on this computer).
 #   bus   Bus times for Edmonton (port 3220). Optional.
+#   crossings  Crossing Guide: crossings with audible signals and push buttons (port 3230). Optional.
 # All on one computer is COMPOSE_PROFILES=llm,apps (add ,bus for bus times).
 
 # Keep each container's log to at most 30 MB, so logs can never fill the disk.
@@ -84,6 +85,25 @@ services:
       TZ: "America/Edmonton" # the bus schedule is in Edmonton time
     volumes:
       - bus-times-data:/data # saved stops and the downloaded schedule (a Docker volume, so permissions just work)
+
+  # Crossing Guide (test): which crossings have audible signals, push buttons and tactile paving.
+  # Its own group, crossings. To leave it out, remove crossings from COMPOSE_PROFILES in .env.
+  # Everything for it is in the crossing-guide folder; see crossing-guide/README.md.
+  crossing-guide:
+    build: ./crossing-guide
+    image: crossing-guide:local
+    container_name: crossing-guide
+    profiles: ["crossings"]
+    restart: unless-stopped
+    network_mode: host # keeps the real address of each visitor, so ALLOWED_NETWORKS works
+    logging: *logging
+    environment:
+      PORT: "${CROSSINGS_PORT:-3230}"
+      ALLOWED_NETWORKS: "${ALLOWED_NETWORKS:-}"
+      CONTACT_EMAIL: "${CONTACT_EMAIL:-}" # OpenStreetMap's services ask for a way to reach you
+      TZ: "${TZ:-America/Edmonton}"
+    volumes:
+      - crossing-guide-data:/data # accounts, reports and the leaderboard (a Docker volume)
 
   # Text to speech (CPU version). About 1.5 GB of memory.
   kokoro:
@@ -167,3 +187,4 @@ services:
 
 volumes:
   bus-times-data:
+  crossing-guide-data:
