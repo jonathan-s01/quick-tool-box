@@ -13,7 +13,7 @@
   {
     const link = document.getElementById('crossings-link');
     if (link) {
-      link.href = `${location.protocol}//${location.hostname}:3230/`;
+      link.href = '/crossings/';
       link.hidden = false;
     }
   }

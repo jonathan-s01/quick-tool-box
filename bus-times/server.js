@@ -1,5 +1,6 @@
 // Bus times: scheduled and estimated ETS bus times for saved stops. Start with: node server.js
 import http from 'node:http';
+import { pipeline } from 'node:stream';
 import { readFile, writeFile, rename, stat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,6 +138,18 @@ async function handle(req, res) {
   if (!addressAllowed(req.socket.remoteAddress)) return send(res, 403, 'Forbidden', 'text/plain');
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+
+  // Crossing Guide is a separate app on this computer. Pass /crossings/ through to it, so one address serves both.
+  if (p === '/crossings') { res.writeHead(302, { Location: '/crossings/' }); return res.end(); }
+  if (p.startsWith('/crossings/')) {
+    const up = http.request({ host: '127.0.0.1', port: +process.env.CROSSINGS_PORT || 3230, method: req.method,
+      path: req.url.slice(10), headers: { ...req.headers, host: '127.0.0.1' } }, (r) => {
+      res.writeHead(r.statusCode, r.headers);
+      pipeline(r, res, () => {});
+    });
+    up.on('error', () => { if (!res.headersSent) send(res, 502, { error: 'Crossing Guide is not running.' }); else res.end(); });
+    return pipeline(req, up, () => {});
+  }
   const q = url.searchParams;
 
   if (req.method === 'GET' && FILES[p]) {
