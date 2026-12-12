@@ -135,6 +135,7 @@
     const h1 = view(`Stop ${code}`);
     const meta = h('p', { class: 'muted' });
     const routeArea = h('div');
+    const crossArea = h('p'); // Crossing Guide link for this stop (marked block; delete with the others to remove)
     const updated = h('span', null, '');
     const refreshBtn = h('button', { type: 'button', class: 'primary' }, 'Refresh times');
     const autoBox = h('input', { type: 'checkbox', id: 'auto' });
@@ -227,7 +228,13 @@
       refreshBtn.disabled = true;
       try {
         const d = await api(`/api/stop/${encodeURIComponent(code)}${at ? `?at=${encodeURIComponent(at)}` : ''}`);
-        if (!lastLoad) { setTitle(d.stop); meta.textContent = stopLine(d.stop); drawSave(d.stop); drawRouteSelector(d.stop); }
+        if (!lastLoad) { setTitle(d.stop); meta.textContent = stopLine(d.stop); drawSave(d.stop); drawRouteSelector(d.stop);
+          // --- Crossing Guide link for this stop ---
+          if (Number.isFinite(d.stop.lat) && Number.isFinite(d.stop.lon) && document.getElementById('crossings-link') && !document.getElementById('crossings-link').hidden) {
+            crossArea.replaceChildren(h('a', { href: `/crossings/?lat=${d.stop.lat}&lon=${d.stop.lon}&radius=200&name=${encodeURIComponent('stop ' + code)}` }, `Crossings near stop ${code}`));
+          }
+          // --- end Crossing Guide link for this stop ---
+        }
         if (d.lookAhead) listHead.textContent = `Buses from ${longFmt.format(d.at)}`;
         const showMissing = !d.lookAhead || Math.abs(d.at - d.now) < 3 * 3600e3;
         list.replaceChildren(...(d.arrivals.length ? d.arrivals.map((a) => {
@@ -264,7 +271,7 @@
     const status = h('div', { class: 'status' }, refreshBtn, updated);
     main.append(meta, status,
       at ? null : h('label', { class: 'check' }, autoBox, 'Refresh every 30 seconds'),
-      look, routeArea, msg, listHead, list, note, saveArea);
+      look, crossArea, routeArea, msg, listHead, list, note, saveArea);
 
     timers.push(setInterval(tick, 5000));
     if (!at) timers.push(setInterval(() => {
