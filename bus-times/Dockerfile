@@ -9,5 +9,5 @@ RUN mkdir -p /data && chown node:node /data
 USER node
 VOLUME ["/data"]
 EXPOSE 3220
-HEALTHCHECK --interval=60s --timeout=5s --start-period=60s CMD wget -qO- "http://localhost:${PORT}/healthz" || exit 1
+HEALTHCHECK --interval=60s --timeout=5s --start-period=60s CMD wget -qO- "http://127.0.0.1:${PORT}/healthz" || exit 1
 CMD ["node", "server.js"]
