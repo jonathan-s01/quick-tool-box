@@ -1,32 +1,43 @@
 # Agent guide
 
-Read this first if you are an AI coding session (or a new human) working in this repository. Keep it short and current; update it when something here stops being true.
+Read this first. Keep it short and current; update it when something here stops being true.
 
-## What this is
-
-Quick Tool Box: simple, accessible web pages for command-line programs (pandoc, ExifTool, ImageMagick, OCR, whisper, yt-dlp, a redactor, a menu reader and more), running on the owner's Mac or home server. One page per program: choose a file, set options, start, download results. AGPL-3.0-or-later. Plain Node.js (20+) with no npm dependencies.
-
-## Who it is for
-
-Screen reader users, and the owner, Jonathan. Pages are screen-reader first: real headings, labels and fieldsets, one announcement when a job starts and one when it ends, results as pages you can move through by heading.
+Quick Tool Box: simple, accessible web pages for command-line programs, plus a shared
+shopping list, running on a Mac or home server. It is for screen reader users and the owner, Jonathan.
+Plain Node.js 20+, no npm dependencies, some Python helpers. AGPL-3.0-or-later.
 
 ## Layout
-
-- `server.js`: entry point. `lib/`: one module per concern (`jobs.js`, `forms.js`, `pages.js`, `html.js`, `access.js`, `ollama.js`, `vault.js`, ...). `tools/`: per-tool definitions. `helpers/`: Python helpers. `public/`: static assets.
-- `bus-times/` and `crossing-guide/` are optional bundled apps run from `docker-compose.yml` by profile. `searxng/` is search config. `mac/` has Mac network setup.
-- `setup.sh` writes `.env` from `.env.example` for this machine; `models.sh` and `scripts/models.mjs` fetch models; `docs.sh` and `scripts/sync-docs.mjs` sync docs.
-- `README.md` is the user manual and the source of truth for behaviour.
+- `server.js` entry point; `lib/` one module per concern; `tools/` one file per tool.
+- `public/` browser files (`shopping-core.js` is shared with the server); `helpers/` Python.
+- `scripts/` check script; `models.sh` + `scripts/models.mjs` fetch models; `docs.sh` + `scripts/sync-docs.mjs` sync docs; `searxng/` search config; `mac/` Mac network setup.
+- `bus-times/`: optional separate app, see its AGENTS.md.
+- `crossing-guide/`: not tracked here. It is developed in its own project; the copy lets it run and show up here. Do not change it from this project.
+- `docker-compose.yml`, `setup.sh`: home server install.
 
 ## Commands
+- Run: `npm start` (http://localhost:3210)
+- Check after any code change: `npm run check` (does not cover `bus-times/`)
+- Home server: `./setup.sh`, or `docker compose up -d --build`
 
-- `npm start`: run at http://localhost:3210.
-- `npm run check`: parses every JS and Python file, starts the server on a spare port and requests every page. Run it after any code change.
+## Project rules
+- Pages are screen-reader first: real headings, labels and fieldsets, and results you can move through by heading.
+- A job announces "Started" once, then "Finished", "Failed" or "Cancelled" once. The progress bar is not announced.
+- Everything runs locally. Never send user files or text to outside services.
+- No new npm dependencies without a strong reason.
+- `.env` holds network details: never commit or print it.
+- When a tool is added or changed, update the README tool list and "Setup needed" text.
+- The Redactor must delete text, not just cover it.
 
-## Rules
+## Docs
+- Full spec: README.md (the user manual and source of truth for behaviour)
+- Decisions: docs/decisions.md
+- Current work: docs/handoff.md
+- Plans: docs/plans/
 
-- Keep the job announcement pattern: "Started" once, "Finished", "Failed" or "Cancelled" once, nothing else. Progress bar is not announced.
-- Everything runs locally. Never add calls to outside services for user files or text.
-- Do not add npm dependencies without a strong reason; the no-install setup is a feature.
-- `.env` holds the owner's network details and is never committed or printed.
-- When a tool is added or changed, update the README tool list and its "Setup needed" text.
-- Redactor must delete text, not just cover it. Do not weaken that.
+## Working rules
+- Before any medium or large change, write a plan to docs/plans/<short-name>.md and wait for approval.
+- When a design decision is settled, add a dated entry to docs/decisions.md with the reason.
+- At the end of a session, or when asked for a handoff, overwrite docs/handoff.md with: current goal, what is done, what is in progress, next steps, open questions, and files touched.
+- After a change, run the relevant tests or build, and report the result before saying it is done.
+- Never invent facts about this project. If something is unknown, ask.
+- Never put account, credential, token, or personal-workflow rules in this file or any project file.
