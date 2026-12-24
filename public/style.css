@@ -86,3 +86,12 @@ code.code { font-size: 1.4rem; letter-spacing: 0.08em; }
 input.wide, textarea { width: 100%; max-width: 40rem; }
 .offscreen { position: absolute; left: -999rem; }
 #sh-stores h3 { margin-top: 1.5rem; }
+/* Shopping mode: the store lists and the button to leave it. */
+.shopping-mode header, .shopping-mode .skip,
+.shopping-mode main > :not(#sh-mode-row, #sh-status, #sh-sync, section[aria-labelledby="sh-list-h"]),
+.shopping-mode section[aria-labelledby="sh-list-h"] > :not(#sh-stores),
+.shopping-mode #sh-sync.current { display: none; }
+#sh-mode[aria-pressed="true"]::before { content: "\2713  " / ""; }
+#sh-stores .fold { width: 100%; text-align: left; background: var(--panel); color: var(--fg); }
+#sh-stores .fold::after { content: " \25BE" / ""; }
+#sh-stores .fold[aria-expanded="false"]::after { content: " \25B8" / ""; }

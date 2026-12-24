@@ -6,6 +6,8 @@ import { applyOp, compute, parseDoc, checkDoc, DEFAULT_TEXT, emptyState, UNASSIG
 const LS_SERVER = 'shop.server';
 const LS_PENDING = 'shop.pending';
 const LS_HIDE = 'shop.hide';
+const LS_MODE = 'shop.mode'; // shopping mode: only the store lists
+const LS_CLOSED = 'shop.closed'; // stores folded away in shopping mode
 const POLL_MS = 15000;
 
 const $ = (id) => document.getElementById(id);
@@ -67,6 +69,10 @@ function render() {
   const v = compute(st);
   const hide = read(LS_HIDE, false);
   $('sh-hide').checked = hide;
+  const shopping = read(LS_MODE, false);
+  const closed = new Set(read(LS_CLOSED, []));
+  document.body.classList.toggle('shopping-mode', shopping);
+  $('sh-mode').setAttribute('aria-pressed', String(shopping));
 
   // To buy, one list per store.
   const stores = $('sh-stores');
@@ -80,8 +86,30 @@ function render() {
     const h = document.createElement('h3');
     h.id = idFor('st', s.name);
     h.tabIndex = -1;
-    h.textContent = `${s.name}: ${s.left} of ${s.items.length} left`;
+    const title = `${s.name}: ${s.left} of ${s.items.length} left`;
     const box = document.createElement('div');
+    box.id = idFor('bx', s.name);
+    // In shopping mode each store heading holds a button that folds that store away.
+    if (shopping) {
+      const fold = document.createElement('button');
+      fold.type = 'button';
+      fold.id = idFor('fd', s.name);
+      fold.className = 'fold';
+      fold.textContent = title;
+      fold.setAttribute('aria-controls', box.id);
+      fold.setAttribute('aria-expanded', String(!closed.has(s.name)));
+      box.hidden = closed.has(s.name);
+      fold.addEventListener('click', () => {
+        box.hidden = !box.hidden;
+        fold.setAttribute('aria-expanded', String(!box.hidden));
+        const now = new Set(read(LS_CLOSED, []));
+        if (box.hidden) now.add(s.name); else now.delete(s.name);
+        write(LS_CLOSED, [...now]);
+      });
+      h.append(fold);
+    } else {
+      h.textContent = title;
+    }
     const shown = hide ? s.items.filter((i) => !i.checked) : s.items;
     shown.forEach((it, n) => {
       checkbox(box, idFor('it', it.key), it.label, it.checked, (on) => {
@@ -102,7 +130,8 @@ function render() {
     copy.addEventListener('click', () => copyText(s.items.filter((i) => !i.checked).map((i) => i.label).join('\n'), `${s.name} list`));
     const p = document.createElement('p');
     p.append(copy);
-    stores.append(h, box, p);
+    if (shopping) stores.append(h, box);
+    else stores.append(h, box, p);
   }
   $('sh-done').hidden = !v.total;
 
@@ -166,6 +195,8 @@ function syncLine() {
   else if (!online) t = `Offline.${pending.length ? ` ${pending.length} change${pending.length === 1 ? '' : 's'} waiting to send.` : ''}${time ? ` Last updated ${time}.` : ''}`;
   else if (pending.length) t = 'Saving.';
   else t = `Up to date${time ? `, checked ${time}` : ''}.`;
+  // Shopping mode only shows this line when something is not up to date.
+  $('sh-sync').classList.toggle('current', Boolean(server) && online && !pending.length);
   $('sh-sync').textContent = t.replace(/\.\.$/, '.'); // times like 3:33 a.m. already end in a full stop
 }
 
@@ -226,6 +257,10 @@ function copyText(text, what) {
   else fallback();
 }
 
+$('sh-mode').addEventListener('click', () => {
+  write(LS_MODE, !read(LS_MODE, false));
+  render();
+});
 $('sh-hide').addEventListener('change', () => { write(LS_HIDE, $('sh-hide').checked); render(); });
 $('sh-refresh').addEventListener('click', async () => { await sync(); say(online ? 'List refreshed.' : 'Could not reach the server. Changes are kept on this phone.'); });
 
