@@ -2,6 +2,11 @@
 
 Newest first. Where the day a decision was made is not known, the date is when it was first recorded in this repository.
 
+## 2026-12-27: Stop directions come from the path buses drive, then the city's 2020 list
+- Reason: the old way took the first road in the stop's name as the road the stop is on, which is often wrong. Measured on the 4,750 stops where the city published a direction: old way 83% the same, path alone 96%, and 99.4% where the path is within about 25 degrees of a compass direction.
+- Alternatives considered: names with more rules; the city's list alone (from 2020, and it has no stops added since).
+- Source: owner's report; https://data.edmonton.ca/d/2waj-kcfd; bus-times/lib/direction.js.
+
 ## 2026-12-27: A plain stop number always means the Edmonton stop
 - Reason: 290 numbers in the schedule are used by more than one town, and the last one loaded won, so 1001 opened a stop in Sherwood Park. Stops in other towns with a shared number go by their schedule id (S1001).
 - Alternatives considered: leaving other towns out; always asking which stop.
