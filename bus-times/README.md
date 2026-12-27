@@ -39,12 +39,12 @@ On iPhone, open the https address in Safari, choose Share, then Add to Home Scre
 
 ## Stop directions (EB, WB, NB, SB)
 
-The ETS data does not include stop directions, so the page works them out:
+The schedule does not include stop directions, so the page works them out:
 
-- ETS names stops "street the stop is on & cross street". In Edmonton, Streets run north and south, and Avenues run east and west.
-- The page also checks which way buses go into and out of the stop.
-- When both agree, the label has no star, for example "109 Street & Jasper Avenue NB".
-- When they don't agree, the label ends with a star, for example "WB*". This happens at the first stop of a route, or when buses turn right after the stop.
+- It follows the path buses drive past the stop. Stop names are not used for this, because ETS writes "90 Street & Jasper Avenue" whichever of the two roads the stop is on.
+- The city published its own direction for most stops in 2020. That is used if buses still go that way. It matters most on diagonal roads: Jasper Avenue is always EB or WB, even where it runs mostly north.
+- A star, for example "WB*", means a best guess: the road is diagonal or curved there, and the city has no direction for the stop.
+- A stop where buses go both ways has no direction.
 - Transit centre stops show their bay instead, for example "Abbottsfield Transit Centre, bay A".
 
 ## Data
@@ -52,7 +52,8 @@ The ETS data does not include stop directions, so the page works them out:
 - Schedule: https://gtfs.edmonton.ca/TMGTFSRealTimeWebService/GTFS/gtfs.zip
 - Live estimates: https://gtfs.edmonton.ca/TMGTFSRealTimeWebService/TripUpdate/TripUpdates.pb
 - Address search: OpenStreetMap (Nominatim), limited to the Edmonton area. Only the address or place you type is sent. Searches are limited to one a second and recent answers are reused, as OpenStreetMap's usage policy asks. Map data © OpenStreetMap contributors, available under the Open Database License.
-- Schedule and live times are open data from the City of Edmonton, under its open data terms of use. This page is not made or endorsed by the City of Edmonton or ETS.
+- Stop directions: Bus Stops: Upcoming Changes, https://data.edmonton.ca/d/2waj-kcfd (2020). A copy is in lib/city-directions.js.
+- Schedule, directions and live times are open data from the City of Edmonton, under its open data terms of use. This page is not made or endorsed by the City of Edmonton or ETS.
 
 If the live feed stops answering, the last live times are used for up to 5 minutes, and the page says so.
 
@@ -62,4 +63,4 @@ How estimates work: if the live feed has a time for your stop, that is used. Oth
 
 Environment variables: PORT (3220), DATA_DIR (/data), ALLOWED_NETWORKS, GTFS_URL, TRIP_UPDATES_URL, GEOCODE_URL (another Nominatim server) and USER_AGENT. In .env, BUS_PORT changes the port on the server.
 
-Memory: about 250 MB while loading the schedule, less after.
+Memory: up to about 500 MB while loading the schedule, less after.

@@ -662,6 +662,7 @@ The Shopping list page (/shopping, also in the top menu) is one list shared by e
 
 ## Changes
 
+- 1.19: Bus times: stop directions (EB, WB, NB, SB) come from the path buses drive and the city's own data, not from the stop's name. Many were wrong, mostly on avenues and named roads.
 - 1.18: Fixes from a full review.
   - Bus times: stop numbers that nearby towns also use now open the Edmonton stop. Stops used only by some trips are listed. Refreshing the times no longer moves you in the list.
   - Shopping list: Remove works.

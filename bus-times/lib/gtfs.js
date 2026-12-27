@@ -1,6 +1,8 @@
 // Loads the ETS schedule (GTFS zip) into compact memory indexes.
 import { openZip, parseCsv } from './zip.js';
 import { weekday, dayKey } from './time.js';
+import { makePath, headings, direction } from './direction.js';
+import { cityDirections } from './city-directions.js';
 
 class Grow {
   constructor(T, size = 1 << 16) { this.T = T; this.a = new T(size); this.n = 0; }
@@ -67,13 +69,13 @@ export async function loadGtfs(buf) {
 
   // Trips.
   const tripIndex = new Map();
-  const tripId = [], tripRoute = [], tripService = [], tripHeadsign = [], tripDir = [];
+  const tripId = [], tripRoute = [], tripService = [], tripHeadsign = [], tripDir = [], tripShape = [];
   await table(zip, 'trips.txt', (c) => (r) => {
     const route = v(r, c.route_id);
     if (!routes.has(route)) return;
     tripIndex.set(v(r, c.trip_id), tripId.length);
     tripId.push(v(r, c.trip_id)); tripRoute.push(route); tripService.push(svc(v(r, c.service_id)));
-    tripHeadsign.push(v(r, c.trip_headsign)); tripDir.push(v(r, c.direction_id) || '0');
+    tripHeadsign.push(v(r, c.trip_headsign)); tripDir.push(v(r, c.direction_id) || '0'); tripShape.push(v(r, c.shape_id));
   });
 
   // Stops.
@@ -157,41 +159,51 @@ export async function loadGtfs(buf) {
     const g = groups.get(key);
     g.set(pat, (g.get(pat) || 0) + 1);
   }
-  const allPatterns = new Set();
   const routePatterns = new Map(); // route id -> [{dir, headsign, trips, stops, variants}]
   for (const [key, pats] of groups) {
     const [route, dir, ...rest] = key.split('|');
     const headsign = rest.join('|');
     let total = 0;
-    for (const [p, cnt] of pats) { allPatterns.add(p); total += cnt; }
+    for (const cnt of pats.values()) total += cnt;
     // Some trips take a different way, so keep every version, most common first.
     const variants = [...pats].sort((x, y) => y[1] - x[1]).map(([p]) => p.split(',').map(Number));
     if (!routePatterns.has(route)) routePatterns.set(route, []);
     routePatterns.get(route).push({ dir, headsign, trips: total, stops: variants[0], variants });
   }
 
-  // Routes at each stop, and the way buses travel through it.
+  // Routes at each stop.
   const stopRoutes = Array.from({ length: nStops }, () => new Set());
-  const inX = new Float64Array(nStops), inY = new Float64Array(nStops), inN = new Int32Array(nStops);
-  const outX = new Float64Array(nStops), outY = new Float64Array(nStops), outN = new Int32Array(nStops);
-  const unit = (a, b) => {
-    const dx = (stops[b].lon - stops[a].lon) * Math.cos(stops[a].lat * Math.PI / 180), dy = stops[b].lat - stops[a].lat;
-    const L = Math.hypot(dx, dy);
-    return L < 1e-7 ? null : [dx / L, dy / L];
-  };
   for (const [route, list] of routePatterns) {
     const { short, agency } = routes.get(route);
     for (const p of list) for (const stopList of p.variants) for (const s of stopList) { stopRoutes[s].add(short); if (stops[s].shared) stops[s].town = agency; }
   }
-  for (const p of allPatterns) {
-    const st = p.split(',').map(Number);
-    for (let k = 0; k < st.length; k++) {
-      if (k > 0) { const u = unit(st[k - 1], st[k]); if (u) { inX[st[k]] += u[0]; inY[st[k]] += u[1]; inN[st[k]]++; } }
-      if (k < st.length - 1) { const u = unit(st[k], st[k + 1]); if (u) { outX[st[k]] += u[0]; outY[st[k]] += u[1]; outN[st[k]]++; } }
-    }
+
+  // The way buses go at each stop, averaged over all trips. Trips with the same path and stops are done once.
+  const paths = await loadPaths(zip, new Set(tripShape));
+  const kinds = new Map(); // path and stops -> number of trips
+  for (let t = 0; t < nTrips; t++) {
+    const key = `${rStop.subarray(tripStart[t], tripStart[t + 1]).join(',')}|${tripShape[t]}`;
+    kinds.set(key, (kinds.get(key) || 0) + 1);
+  }
+  const total = () => ({ x: new Float64Array(nStops), y: new Float64Array(nStops), n: new Float64Array(nStops) });
+  const driven = total(), guessed = total();
+  const add = (sum, s, way, n) => { if (way) { sum.x[s] += way[0] * n; sum.y[s] += way[1] * n; sum.n[s] += n; } };
+  const average = (sum, s) => (sum.n[s] ? [sum.x[s] / sum.n[s], sum.y[s] / sum.n[s]] : null);
+  for (const [key, n] of kinds) {
+    const [list, ...shape] = key.split('|');
+    if (!list) continue;
+    const ids = list.split(',').map(Number);
+    const at = ids.map((s) => stops[s]);
+    const path = paths.get(shape.join('|'));
+    const ways = path ? headings(path, at) : [];
+    ids.forEach((s, i) => {
+      if (ways[i]) add(driven, s, ways[i], n);
+      else add(guessed, s, between(at[Math.max(0, i - 1)], at[Math.min(at.length - 1, i + 1)]), n);
+    });
   }
   for (let s = 0; s < nStops; s++) {
-    stops[s].dir = direction(stops[s].name, avg(inX[s], inY[s], inN[s]), avg(outX[s], outY[s], outN[s]));
+    const way = average(driven, s);
+    stops[s].dir = direction(stops[s].name, way || average(guessed, s), cityDirections.get(stops[s].id), !!way);
     stops[s].routes = [...stopRoutes[s]].sort(routeSort);
     stops[s].served = stopRoutes[s].size > 0;
     stops[s].search = normalize(`${stops[s].name} ${stops[s].bay ? 'bay ' + stops[s].bay : ''}`).split(' ').filter(Boolean);
@@ -210,38 +222,23 @@ export async function loadGtfs(buf) {
   };
 }
 
-// Average travel direction, or null when buses go different ways (for example a loop).
-function avg(x, y, n) {
-  if (!n) return null;
-  const L = Math.hypot(x, y);
-  if (L / n < 0.7) return null;
-  return [x / L, y / L];
+/** The paths buses drive (shapes.txt), by id. */
+async function loadPaths(zip, wanted) {
+  const points = new Map();
+  await table(zip, 'shapes.txt', (c) => (r) => {
+    const id = v(r, c.shape_id);
+    if (!wanted.has(id)) return;
+    if (!points.has(id)) points.set(id, []);
+    points.get(id).push({ seq: +v(r, c.shape_pt_sequence), lat: +v(r, c.shape_pt_lat), lon: +v(r, c.shape_pt_lon) });
+  });
+  return new Map([...points].map(([id, list]) => [id, makePath(list.sort((a, b) => a.seq - b.seq))]));
 }
 
-const cardinal = (v) => (Math.abs(v[0]) > Math.abs(v[1]) ? (v[0] > 0 ? 'EB' : 'WB') : (v[1] > 0 ? 'NB' : 'SB'));
-
-// Direction label such as "WB". A star means it is a best guess.
-// ETS names stops "Street the stop is on & cross street", and in Edmonton Streets run north-south and
-// Avenues run east-west. When that agrees with the way buses travel in and out of the stop, there is no star.
-export function direction(name, vin, vout) {
-  const vecs = [vin, vout].filter(Boolean);
-  if (!vecs.length) return '';
-  const comb = vecs.reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
-  const L = Math.hypot(comb[0], comb[1]);
-  if (L < 1e-6) return '';
-  const first = name.split('&')[0];
-  const axis = /\b(street|st)\b/i.test(first) ? 1 : /\b(avenue|ave)\b/i.test(first) ? 0 : -1;
-  if (axis >= 0) {
-    const sign = Math.sign(comb[axis]);
-    const label = axis === 1 ? (sign > 0 ? 'NB' : 'SB') : (sign > 0 ? 'EB' : 'WB');
-    const sure = vecs.length === 2 && vecs.every((x) => Math.abs(x[axis]) >= 0.5 && Math.sign(x[axis]) === sign);
-    if (sure) return label;
-    if (Math.abs(comb[axis]) / L > 0.35) return label + '*';
-    return cardinal(comb) + '*';
-  }
-  const d = cardinal(comb);
-  const strong = (x) => cardinal(x) === d && Math.max(Math.abs(x[0]), Math.abs(x[1])) >= 0.8;
-  return vecs.length === 2 && vecs.every(strong) ? d : d + '*';
+/** The straight way from one stop to another, for trips that come without a path. */
+function between(a, b) {
+  const x = (b.lon - a.lon) * Math.cos(a.lat * Math.PI / 180), y = b.lat - a.lat;
+  const len = Math.hypot(x, y);
+  return len < 1e-7 ? null : [x / len, y / len];
 }
 
 export function routeSort(a, b) {

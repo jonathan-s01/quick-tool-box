@@ -32,8 +32,10 @@ const SCHEDULE = zip({
   'agency.txt': 'agency_id,agency_name\n1,Edmonton Transit Service\n4,Strathcona County Transit\n',
   'routes.txt': 'route_id,agency_id,route_short_name,route_long_name,route_type\nr7,1,7,Seven,3\nr440,4,440,County,3\n',
   'calendar.txt': 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nall,1,1,1,1,1,1,1,20200101,20991231\n',
-  'trips.txt': 'route_id,service_id,trip_id,trip_headsign,direction_id\nr7,all,t1,Downtown,0\nr7,all,t2,Downtown,0\nr7,all,t3,Downtown,0\nr7,all,t5,East,1\nr440,all,t4,Sherwood Park,0\n',
+  'trips.txt': 'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nr7,all,t1,Downtown,0\nr7,all,t2,Downtown,0\nr7,all,t3,Downtown,0\nr7,all,t5,East,1,west\nr440,all,t4,Sherwood Park,0\n',
   'stops.txt': 'stop_id,stop_code,stop_name,stop_lat,stop_lon\n1,100,First Street,53.50,-113.50\n2,200,Main Street,53.51,-113.50\n3,300,Last Street,53.52,-113.50\n4,400,Side Street,53.51,-113.51\nS500,500,Park Road,53.52,-113.30\n500,500,Jasper Avenue,53.54,-113.50\n501,501,Jasper Avenue,53.54,-113.51\nS777,777,Oak Road,53.53,-113.30\n',
+  // Trip t5 has a path: it goes past stop 500 heading west. The other trips have none.
+  'shapes.txt': 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nwest,53.54,-113.51,2\nwest,53.54,-113.49,1\n',
   'stop_times.txt': 'trip_id,arrival_time,departure_time,stop_id,stop_sequence\n'
     + 't1,12:00:00,12:00:00,1,1\nt1,12:10:00,12:10:00,2,2\nt1,12:20:00,12:20:00,3,3\n'
     + 't2,13:00:00,13:00:00,1,1\nt2,13:10:00,13:10:00,2,2\nt2,13:20:00,13:20:00,3,3\n'
@@ -69,6 +71,11 @@ test('a stop number that another town also uses opens the Edmonton stop, and bot
   assert.match(searchStops(g, '500')[1].label, /^Park Road.*, Strathcona County$/);
   assert.deepEqual(searchStops(g, 's500').map((s) => s.code), ['S500']);
   assert.deepEqual(searchStops(g, '777').map((s) => s.code), ['777']); // not shared, so the plain number is enough
+});
+
+test('directions come from the path, and are a guess without one', () => {
+  assert.equal(g.stops[at('500')].dir, 'WB');
+  assert.equal(g.stops[at('200')].dir, 'NB*');
 });
 
 test('lateness carries forward to later stops, and each bus keeps its key', () => {
