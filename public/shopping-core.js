@@ -458,10 +458,10 @@ export function applyOp(state, op) {
       st.checked = setToggle(st.checked, k, false); // a new request for something already ticked
       break;
     }
-    case 'removeExtra': st.extras = st.extras.filter((e) => e.id !== op.id); break;
+    case 'removeExtra': st.extras = st.extras.filter((e) => e.id !== op.extra); break;
     case 'stockAll': st.out = []; break;
     case 'clearSel': st.meals = []; st.house = []; st.extras = []; st.checked = []; break;
-    case 'done': return finishTrip(st);
+    case 'done': return finishTrip(st, op.id);
     case 'setText': {
       const text = String(op.text || '').slice(0, 200000);
       const { d } = parseDoc(text);
@@ -527,9 +527,9 @@ export function compute(state) {
 /**
  * Done shopping: ticked items were bought. Ticked common items are back in stock.
  * Anything not ticked is kept as a one-off item, so it is still on the list next trip.
- * Meals and household picks are cleared.
+ * Meals and household picks are cleared. Kept items get the same id on the phone and the server.
  */
-function finishTrip(st) {
+function finishTrip(st, opId) {
   const view = compute(st);
   const next = { ...st, meals: [], house: [], extras: [], checked: [] };
   const out = new Set(st.out);
@@ -539,7 +539,7 @@ function finishTrip(st) {
       if (it.source === 'common') {
         if (it.checked) out.delete(it.key);
       } else if (!it.checked) {
-        next.extras.push({ id: `kept-${Date.now().toString(36)}-${n++}`, item: it.label, store: s.name === UNASSIGNED ? '' : s.name });
+        next.extras.push({ id: `kept-${opId}-${n++}`, item: it.label, store: s.name === UNASSIGNED ? '' : s.name });
       }
     }
   }

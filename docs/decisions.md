@@ -2,6 +2,16 @@
 
 Newest first. Where the day a decision was made is not known, the date is when it was first recorded in this repository.
 
+## 2026-12-27: A plain stop number always means the Edmonton stop
+- Reason: 290 numbers in the schedule are used by more than one town, and the last one loaded won, so 1001 opened a stop in Sherwood Park. Stops in other towns with a shared number go by their schedule id (S1001).
+- Alternatives considered: leaving other towns out; always asking which stop.
+- Source: the ETS schedule of this date; bus-times/lib/live.test.js.
+
+## 2026-12-27: Saved files that cannot be read are never treated as empty
+- Reason: the next save would have replaced the shopping list, saved menus or saved stops with nothing. A damaged file is renamed and kept.
+- Alternatives considered: refusing to start.
+- Source: lib/json-file.js, tests/shared.test.mjs.
+
 ## 2026-12-27: Use the biggest local model, and only let big models double check
 - Reason: tested on made-up forms and letters. qwen4 (35 GB) had no wrong matches, found 22 of 22 private details and gave no false alarms, in about a second a page. A 4B model called 12 of 13 right answers wrong.
 - Alternatives considered: the smallest model for everything (the old default); double checking with any model.

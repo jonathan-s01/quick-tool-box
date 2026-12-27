@@ -144,8 +144,12 @@ export default {
             for (const [i, img] of parsed.images.entries()) {
               ctx.progress(i, parsed.images.length, 'Getting the menu pictures from the page');
               const file = path.join(workDir, `img-${i}`);
-              await writeFile(file, Buffer.from(await (await download(img, ctx.signal)).arrayBuffer()));
-              photos.push(file);
+              try {
+                await writeFile(file, Buffer.from(await (await download(img, ctx.signal)).arrayBuffer()));
+                photos.push(file);
+              } catch (err) {
+                if (!err.userFacing) throw err; // one picture that cannot be had is not the end of it
+              }
             }
           }
         }
@@ -172,7 +176,7 @@ export default {
     if (!dishes) throw userError('No dishes could be found. If this is a web page, the menu may be in a picture or behind a button; try downloading the menu as a PDF or taking a screenshot of it.');
 
     menu.restaurant = o.name || menu.restaurant || title || '';
-    const html = renderMenu(menu, { source });
+    const html = renderMenu(menu, { source, lang: photos.length && o.lang === 'fra' ? 'fr' : 'en' });
     const name = menu.restaurant || 'Restaurant';
     const file = path.join(outDir, `${slug(name)}-menu.html`);
     await writeFile(file, html);

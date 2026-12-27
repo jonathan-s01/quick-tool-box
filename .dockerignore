@@ -9,5 +9,6 @@ llm
 *.zip
 .DS_Store
 bus-times
+crossing-guide
 bus-times-data
 .setup-asked-*

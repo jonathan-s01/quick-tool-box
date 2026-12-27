@@ -83,6 +83,7 @@ note "Processor: $CPUS cores available, AVX2: $AVX2. Memory: $MEM_GB GB. Free di
 # ---------------------------------------------------------------- 2. settings (.env)
 say "Settings"
 [ -f .env ] || cp .env.example .env
+chmod 600 .env # it holds secrets, so only this account may read it
 
 getenv() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- || true; }
 setenv() { # setenv KEY VALUE [force]
@@ -101,9 +102,10 @@ secret() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
 CUR_PROFILES="$(getenv COMPOSE_PROFILES)"
 if [ -z "$ROLE" ]; then
-  case "${CUR_PROFILES%,bus}" in
-    llm) ROLE=llm ;;
-    apps) ROLE=apps ;;
+  case ",$CUR_PROFILES," in
+    *,llm,*apps,*|*,apps,*llm,*) ROLE=all ;;
+    *,llm,*) ROLE=llm ;;
+    *,apps,*) ROLE=apps ;;
     *) ROLE=all ;;
   esac
 fi
@@ -124,6 +126,10 @@ if [ "$ROLE" != llm ]; then
        fi ;;
   esac
 fi
+# Keep any other groups that were turned on in .env.
+for g in ${CUR_PROFILES//,/ }; do
+  case "$g" in llm|apps|bus) ;; *) PROFILES="$PROFILES,$g" ;; esac
+done
 setenv COMPOSE_PROFILES "$PROFILES" 1
 note "Role: $ROLE (services: $PROFILES)"
 

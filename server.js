@@ -1,8 +1,9 @@
 // Quick Tool Box: simple, accessible local web pages for command line tools.
 // Start with: npm start   (or: node server.js)
 import http from 'node:http';
-import { readdir, readFile } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import crypto from 'node:crypto';
+import { pipeline } from 'node:stream';
+import { readdir, readFile, open } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -63,6 +64,19 @@ function send(res, status, body, type = 'text/html; charset=utf-8') {
   res.end(body);
 }
 
+/** Sends a finished file. If the browser goes away or the file is missing, only this request is affected. */
+async function sendFile(res, file, headers) {
+  const handle = await open(file).catch(() => null);
+  if (!handle) return send(res, 404, messagePage('Not found', 'This file is no longer available. Files are deleted an hour after a job finishes.'));
+  res.writeHead(200, { ...headers, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  pipeline(handle.createReadStream(), res, () => {});
+}
+
+function sameSecret(a, b) {
+  const hash = (s) => crypto.createHash('sha256').update(String(s || '')).digest();
+  return crypto.timingSafeEqual(hash(a), hash(b));
+}
+
 const json = (res, status, data) => send(res, status, JSON.stringify(data), 'application/json; charset=utf-8');
 
 function shareAllowed(req) {
@@ -71,7 +85,7 @@ function shareAllowed(req) {
   const shareHeader = req.headers['x-quick-tool-box'] || req.headers['x-cli-wrappers'];
   if (shareHeader !== 'share') return false;
   if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'none' && req.headers['sec-fetch-site'] !== 'same-origin') return false;
-  if (process.env.SHARE_TOKEN) return req.headers['x-share-token'] === process.env.SHARE_TOKEN;
+  if (process.env.SHARE_TOKEN) return sameSecret(req.headers['x-share-token'], process.env.SHARE_TOKEN);
   // With REQUIRE_LOGIN on, shares would skip the login, so they need SHARE_TOKEN too.
   return process.env.REQUIRE_LOGIN !== '1';
 }
@@ -133,7 +147,7 @@ async function handle(req, res) {
     return share(req, res, m[1]);
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    if (!originAllowed(req.headers.origin)) return json(res, 403, { error: 'Forbidden' });
+    if (!originAllowed(req.headers.origin, req)) return json(res, 403, { error: 'Forbidden' });
   }
 
   if (!p.startsWith('/static/') && loginGate(req, res, p)) return;
@@ -262,39 +276,48 @@ async function handle(req, res) {
     const ext = path.extname(out.name).toLowerCase();
     if (m[2] === 'view' && VIEWABLE.has(ext)) {
       // Open in the browser. HTML is shown in a locked-down sandbox: no scripts, no outside requests.
-      res.writeHead(200, {
+      return sendFile(res, out.path, {
         'Content-Type': ext === '.html' ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
         'Content-Length': out.size,
         'Content-Disposition': 'inline',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:",
       });
-      return createReadStream(out.path).pipe(res);
     }
-    res.writeHead(200, {
+    return sendFile(res, out.path, {
       'Content-Type': TYPES[path.extname(out.name).toLowerCase()] || 'application/octet-stream',
       'Content-Length': out.size,
       'Content-Disposition': `attachment; filename="${out.name.replace(/[^\x20-\x7e]|"/g, '_')}"; filename*=UTF-8''${encodeURIComponent(out.name)}`,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
     });
-    return createReadStream(out.path).pipe(res);
   }
 
   return send(res, 404, messagePage('Not found', 'There is nothing at this address.'));
 }
 
-await resetWorkArea();
+// The working folder is only emptied once this copy has the port. Otherwise starting a second copy by
+// mistake would delete the files of the one that is running.
+let started;
+const ready = new Promise((resolve) => { started = resolve; });
 const server = http.createServer((req, res) => {
-  handle(req, res).catch((err) => {
+  ready.then(() => handle(req, res)).catch((err) => {
     console.error(err);
     if (!res.headersSent) send(res, 500, messagePage('Error', 'Something went wrong. Details are in the server log (the Terminal window, or docker compose logs).'));
     else res.end();
   });
 });
 
-server.listen(PORT, HOST, () => {
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') console.error(`Port ${PORT} is already in use. Quick Tool Box may already be running: try http://localhost:${PORT}`);
+  else console.error(`The server could not start: ${err.message}`);
+  process.exit(1);
+});
+server.listen(PORT, HOST, async () => {
+  try {
+    await resetWorkArea();
+  } catch (err) {
+    console.error(`The working folder could not be prepared: ${err.message}`);
+    process.exit(1);
+  }
+  started();
   const address = `http://localhost:${PORT}`;
   console.log(`Quick Tool Box is running at ${address}`);
   if (!LOCAL_ONLY) console.log(`Listening on ${HOST}:${PORT} for your home network and Tailscale.`);
@@ -307,7 +330,7 @@ process.on('unhandledRejection', (err) => console.error('Unhandled error (the se
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
-    removeWorkAreaSync();
+    if (server.listening) removeWorkAreaSync(); // without the port, the files belong to another copy
     process.exit(0);
   });
 }

@@ -239,10 +239,27 @@
     }
   }
 
+  let lost = 0; // checks in a row that got no answer
+
   async function poll() {
     let data;
+    let res;
     try {
-      const res = await fetch(`/api/jobs/${jobId}`);
+      res = await fetch(`/api/jobs/${jobId}`);
+    } catch {
+      // The connection can drop for a moment, for example on a phone. The job is still running, so keep trying for a while.
+      lost += 1;
+      if (lost <= 20) {
+        progressText.textContent = 'No connection to the server. Trying again';
+        setTimeout(poll, 3000);
+        return;
+      }
+      lost = 0;
+      finish({ state: 'failed', message: 'Lost contact with the server. Is it still running?' });
+      return;
+    }
+    lost = 0;
+    try {
       data = await res.json();
       if (!res.ok) throw new Error(data.error);
     } catch (err) {

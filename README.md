@@ -558,7 +558,7 @@ A small page for Edmonton Transit Service (ETS) bus stops: saved stops with nick
 - Choose the AI models for forms: FORM_TEXT_MODEL=qwen3:30b FORM_VISION_MODEL=qwen3-vl:30b npm start
 - How many jobs may run at once (others wait): MAX_JOBS=2
 - Biggest upload, in MB: MAX_UPLOAD_MB=1024
-- Where jobs keep their temporary files: WORK_DIR=/path/to/folder
+- Where jobs keep their temporary files: WORK_DIR=/path/to/folder. It is emptied at every start, so each copy needs its own. A copy on another port already gets its own.
 - AI servers: LLM_MAC_URLS (Mac Ollama addresses, comma separated, tried first) and LLM_SERVER_URL (llama-swap). Older settings OLLAMA_MAC_HOST and OLLAMA_HOST still work.
 - Docling server: DOCLING_URL=http://localhost:5001
 - Require a token for iPhone shares: SHARE_TOKEN=a-long-random-value
@@ -662,6 +662,11 @@ The Shopping list page (/shopping, also in the top menu) is one list shared by e
 
 ## Changes
 
+- 1.18: Fixes from a full review.
+  - Bus times: stop numbers that nearby towns also use now open the Edmonton stop. Stops used only by some trips are listed. Refreshing the times no longer moves you in the list.
+  - Shopping list: Remove works.
+  - AI clean-up: corrections to words side by side are all made. Long documents are no longer cut off without saying so.
+  - A damaged saved file is kept and set aside instead of being replaced by an empty one. Starting a second copy by mistake no longer deletes the first one's files.
 - 1.17: AI double check for forms and the Redactor, the most careful model by default, another profile can sign the witness part, and Use today's date buttons.
 - 1.16: Redactor boxes show over form fields, and hidden copies are removed. Better matching of form questions, remembered answers, dependants, drawn signatures, and printed blanks on fillable forms.
 - 1.15: Shopping mode on the Shopping list page.

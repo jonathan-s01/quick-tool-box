@@ -17,7 +17,7 @@ Plain Node.js 20+, no npm dependencies, some Python helpers. AGPL-3.0-or-later.
 
 ## Commands
 - Run: `npm start` (http://localhost:3210)
-- Check after any code change: `npm run check` (does not cover `bus-times/`)
+- Check after any code change: `npm run check` (also covers `bus-times/`)
 - Home server: `./setup.sh`, or `docker compose up -d --build`
 
 ## Project rules

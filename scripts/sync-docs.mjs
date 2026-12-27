@@ -91,13 +91,14 @@ async function main() {
   let added = 0;
   let removed = 0;
   let failed = 0;
+  let unchanged = 0;
   for (const full of files) {
     const rel = path.relative(ROOT, full);
     seen.add(rel);
     const top = rel.includes(path.sep) ? rel.split(path.sep)[0] : 'Documents';
     const st = await stat(full);
     const prev = state.files[rel];
-    if (prev && prev.size === st.size && prev.mtime === st.mtimeMs && prev.kb === top) continue;
+    if (prev && prev.size === st.size && prev.mtime === st.mtimeMs && prev.kb === top) { unchanged++; continue; }
     try {
       const kb = await knowledgeId(state, top);
       if (prev?.fileId) {
@@ -122,13 +123,19 @@ async function main() {
     if (seen.has(rel)) continue;
     try {
       await api('POST', `/api/v1/knowledge/${state.knowledge[info.kb]}/file/remove`, { file_id: info.fileId });
-    } catch { /* already gone */ }
+    } catch (err) {
+      if (![400, 404].includes(err.status)) { // 400 and 404 mean it is already gone
+        failed++;
+        console.log(`Could not remove ${rel}: ${err.message}. It will be tried again next time.`);
+        continue;
+      }
+    }
     delete state.files[rel];
     removed++;
     console.log(`Removed ${rel} (no longer in the folder).`);
   }
   await writeFile(STATE, JSON.stringify(state, null, 2));
-  console.log(`\n${added} added or updated, ${removed} removed, ${failed} failed, ${files.length - added - failed} unchanged.`);
+  console.log(`\n${added} added or updated, ${removed} removed, ${failed} failed, ${Math.max(0, unchanged)} unchanged.`);
   if (failed) process.exitCode = 1;
 }
 

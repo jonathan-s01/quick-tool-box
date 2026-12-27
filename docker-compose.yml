@@ -75,6 +75,7 @@ services:
     build: ./bus-times
     image: bus-times:local
     container_name: bus-times
+    init: true # so it stops straight away when asked
     profiles: ["bus"]
     restart: unless-stopped
     network_mode: host # keeps the real address of each visitor, so ALLOWED_NETWORKS works

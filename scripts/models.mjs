@@ -145,6 +145,8 @@ async function download(repo, file, to) {
   const part = `${to}.part`;
   let have = 0;
   try { have = (await stat(part)).size; } catch { /* fresh */ }
+  if (have === file.size) { await rename(part, to); return; } // it was all there, only not renamed yet
+  if (have > file.size) have = 0; // left over from another version: start again
   const url = `${HF}/${repo}/resolve/main/${file.path.split('/').map(encodeURIComponent).join('/')}`;
   const res = await fetch(url, { headers: { ...hfHeaders(), ...(have ? { range: `bytes=${have}-` } : {}) }, redirect: 'follow' });
   if (!res.ok && res.status !== 206) throw new Error(`Download failed (${res.status}) for ${file.path}.`);

@@ -38,12 +38,15 @@ const v = (row, i) => (i === undefined ? '' : (row[i] || '').trim());
 export async function loadGtfs(buf) {
   const zip = openZip(buf);
 
+  const agencies = new Map();
+  await table(zip, 'agency.txt', (c) => (r) => { agencies.set(v(r, c.agency_id), v(r, c.agency_name).replace(/ Transit( Service)?$/, '')); });
+
   // Routes: buses only (no LRT).
   const routes = new Map();
   await table(zip, 'routes.txt', (c) => (r) => {
     const type = +v(r, c.route_type);
     if (type !== 3 && !(type >= 700 && type < 800)) return;
-    routes.set(v(r, c.route_id), { id: v(r, c.route_id), short: v(r, c.route_short_name) || v(r, c.route_long_name), long: v(r, c.route_long_name) });
+    routes.set(v(r, c.route_id), { id: v(r, c.route_id), short: v(r, c.route_short_name) || v(r, c.route_long_name), long: v(r, c.route_long_name), agency: agencies.get(v(r, c.agency_id)) || '' });
   });
 
   // Services (which days each trip runs).
@@ -74,7 +77,7 @@ export async function loadGtfs(buf) {
   });
 
   // Stops.
-  const stopIndex = new Map(), codeIndex = new Map();
+  const stopIndex = new Map(), codeIndex = new Map(), numberIndex = new Map();
   const stops = [];
   await table(zip, 'stops.txt', (c) => (r) => {
     const type = v(r, c.location_type);
@@ -83,8 +86,19 @@ export async function loadGtfs(buf) {
     const s = { id: v(r, c.stop_id), code: v(r, c.stop_code) || v(r, c.stop_id), name: v(r, c.stop_name), lat: +v(r, c.stop_lat), lon: +v(r, c.stop_lon), bay: v(r, c.platform_code) };
     stops.push(s);
     stopIndex.set(s.id, i);
-    codeIndex.set(s.code, i);
+    if (!numberIndex.has(s.code)) numberIndex.set(s.code, []);
+    numberIndex.get(s.code).push(i);
   });
+  // Nearby towns reuse hundreds of Edmonton's stop numbers. Edmonton stops have an id equal to their number and keep
+  // it. A stop in another town with the same number goes by its id, such as S1001, so it cannot be opened by mistake.
+  for (const [number, list] of numberIndex) {
+    const main = list.find((i) => stops[i].id === number) ?? list[0];
+    for (const i of list) {
+      stops[i].shared = i !== main;
+      if (i !== main) stops[i].code = stops[i].id;
+      codeIndex.set(stops[i].code, i);
+    }
+  }
 
   // Stop times: one row per bus per stop.
   const gTrip = new Grow(Int32Array, 1 << 20), gStop = new Grow(Int32Array, 1 << 20), gSeq = new Grow(Int32Array, 1 << 20), gDep = new Grow(Int32Array, 1 << 20);
@@ -144,13 +158,16 @@ export async function loadGtfs(buf) {
     g.set(pat, (g.get(pat) || 0) + 1);
   }
   const allPatterns = new Set();
-  const routePatterns = new Map(); // route id -> [{dir, headsign, trips, stops}]
+  const routePatterns = new Map(); // route id -> [{dir, headsign, trips, stops, variants}]
   for (const [key, pats] of groups) {
-    const [route, dir, headsign] = key.split('|');
-    let best = null, bestN = 0, total = 0;
-    for (const [p, cnt] of pats) { allPatterns.add(p); total += cnt; if (cnt > bestN) { best = p; bestN = cnt; } }
+    const [route, dir, ...rest] = key.split('|');
+    const headsign = rest.join('|');
+    let total = 0;
+    for (const [p, cnt] of pats) { allPatterns.add(p); total += cnt; }
+    // Some trips take a different way, so keep every version, most common first.
+    const variants = [...pats].sort((x, y) => y[1] - x[1]).map(([p]) => p.split(',').map(Number));
     if (!routePatterns.has(route)) routePatterns.set(route, []);
-    routePatterns.get(route).push({ dir, headsign, trips: total, stops: best.split(',').map(Number) });
+    routePatterns.get(route).push({ dir, headsign, trips: total, stops: variants[0], variants });
   }
 
   // Routes at each stop, and the way buses travel through it.
@@ -163,8 +180,8 @@ export async function loadGtfs(buf) {
     return L < 1e-7 ? null : [dx / L, dy / L];
   };
   for (const [route, list] of routePatterns) {
-    const short = routes.get(route).short;
-    for (const p of list) for (const s of p.stops) stopRoutes[s].add(short);
+    const { short, agency } = routes.get(route);
+    for (const p of list) for (const stopList of p.variants) for (const s of stopList) { stopRoutes[s].add(short); if (stops[s].shared) stops[s].town = agency; }
   }
   for (const p of allPatterns) {
     const st = p.split(',').map(Number);
@@ -188,7 +205,7 @@ export async function loadGtfs(buf) {
   }
 
   return {
-    routes, services, tripId, tripIndex, tripRoute, tripService, tripHeadsign, stops, stopIndex, codeIndex,
+    routes, services, tripId, tripIndex, tripRoute, tripService, tripHeadsign, stops, stopIndex, codeIndex, numberIndex,
     rTrip, rStop, rSeq, rDep, tripStart, stopStart, stopRows, routePatterns, routeByShort, rows: n,
   };
 }
@@ -240,13 +257,20 @@ export function normalize(s) {
 
 export function stopInfo(g, i) {
   const s = g.stops[i];
-  const label = s.bay ? `${s.name}, bay ${s.bay}` : `${s.name}${s.dir ? ' ' + s.dir : ''}`;
+  const place = s.bay ? `${s.name}, bay ${s.bay}` : `${s.name}${s.dir ? ' ' + s.dir : ''}`;
+  const label = s.town ? `${place}, ${s.town}` : place;
   return { code: s.code, label, routes: s.routes, lat: s.lat, lon: s.lon };
 }
 
 export function searchStops(g, q) {
   q = q.trim();
-  if (g.codeIndex.has(q)) return [stopInfo(g, g.codeIndex.get(q))];
+  const code = q.toUpperCase();
+  const same = g.numberIndex.get(code) || (g.codeIndex.has(code) ? [g.codeIndex.get(code)] : []);
+  if (same.length) {
+    const served = same.filter((i) => g.stops[i].served);
+    // Edmonton first.
+    return (served.length ? served : same).sort((a, b) => g.stops[a].shared - g.stops[b].shared).map((i) => stopInfo(g, i));
+  }
   const words = normalize(q).split(' ').filter(Boolean);
   if (!words.length) return [];
   const out = [];
@@ -287,8 +311,11 @@ export function routeStops(g, routeName, stopCode) {
   const ids = g.routeByShort.get(routeName.trim().toLowerCase()) || [];
   const out = [];
   for (const id of ids) for (const p of g.routePatterns.get(id) || []) {
+    // The most common version of the route that includes this stop.
+    const list = (p.variants || [p.stops]).find((v) => v.includes(stop));
+    if (!list) continue;
     const occurrences = [];
-    for (let i = 0; i < p.stops.length; i++) if (p.stops[i] === stop) occurrences.push(i);
+    for (let i = 0; i < list.length; i++) if (list[i] === stop) occurrences.push(i);
     occurrences.forEach((at, i) => out.push({
       route: g.routes.get(id).short,
       headsign: p.headsign,
@@ -296,9 +323,9 @@ export function routeStops(g, routeName, stopCode) {
       trips: p.trips,
       occurrence: i + 1,
       occurrences: occurrences.length,
-      before: p.stops.slice(0, at).map((s) => stopInfo(g, s)),
+      before: list.slice(0, at).map((s) => stopInfo(g, s)),
       stop: stopInfo(g, stop),
-      after: p.stops.slice(at + 1).map((s) => stopInfo(g, s)),
+      after: list.slice(at + 1).map((s) => stopInfo(g, s)),
     }));
   }
   out.sort((a, b) => a.dir.localeCompare(b.dir) || b.trips - a.trips);

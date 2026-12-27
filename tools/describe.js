@@ -133,11 +133,23 @@ export default {
     const question = choices.extra.trim();
     const convo = state.history.map((h) => `Question: ${h.question}\nYour answer: ${h.answer}`).join('\n\n');
     ctx.progress(null, null, 'Thinking about your question');
-    const ans = await chatJson({
-      model: state.model, system: FOLLOW_SYSTEM, imageBase64: state.image, schema: SCHEMA, signal: ctx.signal, thinking: state.thinking,
-      prompt: `Your earlier description: ${state.description}\n\nText you read in the image: ${state.text || '(none)'}\n\n${convo ? `${convo}\n\n` : ''}New question: ${question}`,
-    });
-    if (!ans) throw userError('The AI answer could not be read. Try asking again.');
+    // If this question fails, keep the image so you can ask again.
+    const again = async (why) => {
+      await write(ctx, state);
+      ctx.finishMessage(`No answer. ${why} You can ask again.`);
+      ctx.review(reviewData(), state);
+    };
+    let ans;
+    try {
+      ans = await chatJson({
+        model: state.model, system: FOLLOW_SYSTEM, imageBase64: state.image, schema: SCHEMA, signal: ctx.signal, thinking: state.thinking,
+        prompt: `Your earlier description: ${state.description}\n\nText you read in the image: ${state.text || '(none)'}\n\n${convo ? `${convo}\n\n` : ''}New question: ${question}`,
+      });
+    } catch (err) {
+      if (!err.userFacing) throw err;
+      return again(err.message);
+    }
+    if (!ans) return again('The AI answer could not be read.');
     const next = { ...state, model: lastModelUsed() || state.model, where: lastOllamaLabel(), history: [...state.history, { question, answer: ans.answer || '' }] };
     await write(ctx, next);
     ctx.finishMessage(`Answer: ${ans.answer}`);

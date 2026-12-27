@@ -7,8 +7,8 @@ import { which } from '../lib/system.js';
 import { plural } from '../lib/files.js';
 import { renderDocling } from '../lib/docling-render.js';
 import { esc } from '../lib/html.js';
-import { textModels, chatJson, lastOllamaLabel, lastModelUsed } from '../lib/ollama.js';
-import { doclingMode, doclingDocument } from './docling.js';
+import { textModels, chatJson, aiTextMax, lastOllamaLabel, lastModelUsed } from '../lib/ollama.js';
+import { doclingMode, doclingDocument, partialNote } from './docling.js';
 import { DOCLING_URL } from '../lib/docling-serve.js';
 
 const SCHEMA = {
@@ -131,13 +131,22 @@ export default {
 
     let sum = null;
     let where = '';
+    const notes = [];
     if (o.model && o.model !== 'off') {
       ctx.progress(null, null, 'Writing the summary');
       const info = (await textModels()).models.find((m) => m.name === o.model);
-      const text = plain.markdown.slice(0, 24000);
-      sum = await chatJson({ model: o.model, system: SYSTEM, prompt: `The document:\n\n${text}`, schema: SCHEMA, signal: ctx.signal, thinking: info?.thinking });
-      where = lastOllamaLabel();
-      if (!sum) ctx.progress(null, null, 'The AI answer could not be read, so there is no summary');
+      const max = await aiTextMax();
+      const text = plain.markdown.slice(0, max);
+      try {
+        sum = await chatJson({ model: o.model, system: SYSTEM, prompt: `The document:\n\n${text}`, schema: SCHEMA, signal: ctx.signal, thinking: info?.thinking });
+        where = lastOllamaLabel();
+        if (!sum) notes.push('There is no summary, because the AI answer could not be read.');
+        else if (plain.markdown.length > max) notes.push('This is a long document, so the summary only covers the first part.');
+      } catch (err) {
+        // The document itself was read, so still give that.
+        if (!err.userFacing) throw err;
+        notes.push(`There is no summary. ${err.message}`);
+      }
     }
 
     ctx.progress(null, null, 'Writing the page');
@@ -165,6 +174,6 @@ export default {
     if (sum?.amountDue) bits.push(`Amount owing ${sum.amountDue}${sum.dueDate ? `, due ${sum.dueDate}` : ''}.`);
     if (sum?.actions?.length) bits.push(`${plural(sum.actions.length, 'thing')} to do.`);
     bits.push(`${plural(pages, 'page')}, ${plural(stats.tables, 'table')}.`);
-    ctx.finishMessage(bits.join(' '));
+    ctx.finishMessage([...bits, ...notes, partialNote(doc)].filter(Boolean).join(' '));
   },
 };

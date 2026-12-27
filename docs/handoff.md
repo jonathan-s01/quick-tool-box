@@ -1,26 +1,22 @@
 # Handoff
 
 ## Current goal
-A Redactor that can be trusted, and form filling that does not guess wrong.
+A full review of Quick Tool Box and Bus times (not Crossing Guide), fixing what it finds.
 
 ## Done
-- Redactor: visible boxes over form fields, hidden copies, XFA data and attachments removed, stricter final check, "Also look for my saved details".
-- Form filler: new matching, remembered answers, dependants, printed blanks beside real fields, answers that do not fit are reported.
-- Profile: warnings for mistyped details, drawn signature.
-- Tried in the app with a made-up person: the DATS waiver and a sample fillable form.
-
-- AI: best local model by default, double checks for forms and the Redactor. Tested with qwen4 and qwen3-vl 4B on made-up data.
-- Another profile can sign one spot (witness). Use today's date buttons that follow the form's format.
+- Redactor, forms, profile, signatures and AI double checks (1.17), committed.
+- Review fixes (1.18): see README.md, Changes. New tests in tests/shared.test.mjs and bus-times/lib/live.test.js. `npm run check` now covers Bus times.
+- Tried in the browser with isolated copies: shopping list, bus search, stop page, saved stops. Also a two-step Redactor job and its download.
 
 ## In progress
-- Committed on the branch redactor-forms-profile, not pushed.
+- Nothing.
 
 ## Next steps
 - Try the Redactor on the T1 return that showed the problem.
-- Merge, push, then update the home server.
+- Look at saved bus stops once: a number shared with another town now opens the Edmonton stop.
 
 ## Open questions
-- Not tested: drawing a signature with VoiceOver on an iPhone, and the double checks from the home server to the Mac.
+- Not tested: setup.sh and the containers on the home server, model downloads, Open WebUI document sync, menus from websites, Docling with a partly readable document, drawing a signature with VoiceOver on an iPhone, and the double checks from the home server to the Mac.
 
 ## Files touched
-- helpers/pdf_doc.py, helpers/form_tool.py, tools/redact.js, lib/profile-fields.js, lib/forms.js, lib/jobs.js, lib/ollama.js, public/form-dates.js, server.js, public/forms.js, public/style.css, scripts/check.mjs, tests/, README.md, AGENTS.md, package.json, docs/
+- server.js, setup.sh, docker-compose.yml, .dockerignore, lib/, tools/, public/, helpers/docling_convert.py, scripts/, tests/, bus-times/, README.md, AGENTS.md, docs/, package.json
