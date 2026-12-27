@@ -8,6 +8,7 @@
   const dateKeyFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
   const longFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   let timers = [];
+  let viewNo = 0; // goes up with every page, so an answer that comes late cannot change the page after it
 
   // --- Crossing Guide link (delete this block and the link in index.html to remove it) ---
   {
@@ -44,6 +45,7 @@
 
   function view(title, ...kids) {
     clearTimers();
+    viewNo += 1;
     const h1 = h('h1', { tabindex: '-1' }, title);
     main.replaceChildren(h1, ...kids);
     document.title = `${title} - Bus times`;
@@ -97,10 +99,13 @@
 
   // ------------------------------------------------------------ saved stops
   async function savedView() {
-    view('Saved stops');
+    const h1 = view('Saved stops');
+    const mine = viewNo;
+    const none = () => h('p', null, 'No saved stops yet. Use Find stop or Route to find one, then save it.');
     let list;
-    try { list = await api('/api/saved'); } catch (err) { main.append(errorBox(err)); return; }
-    if (!list.length) { main.append(h('p', null, 'No saved stops yet. Use Find stop or Route to find one, then save it.')); return; }
+    try { list = await api('/api/saved'); } catch (err) { if (mine === viewNo) main.append(errorBox(err)); return; }
+    if (mine !== viewNo) return;
+    if (!list.length) { main.append(none()); return; }
     let editing = false;
     const ul = h('ul', { class: 'list' });
     const editBtn = h('button', { type: 'button', 'aria-pressed': 'false' }, 'Edit list');
@@ -110,7 +115,13 @@
         const li = h('li', null, h('a', { href: `#/stop/${encodeURIComponent(s.code)}` }, h('div', { class: 'title' }, name), h('div', { class: 'muted' }, stopLine(s))));
         if (editing) {
           const act = (body, msg) => async () => {
-            try { list = await api('/api/saved', body); draw(); announce(msg); } catch (err) { announce(err.message); }
+            try {
+              list = await api('/api/saved', body);
+              if (mine !== viewNo) return;
+              draw();
+              focusAfter(body, i);
+              announce(msg);
+            } catch (err) { announce(err.message); }
           };
           li.append(h('div', { class: 'edit' },
             h('button', { type: 'button', disabled: i === 0, 'aria-label': `Move up: ${name}`, onclick: act({ action: 'move', code: s.code, by: -1 }, `Moved up: ${name}`) }, 'Up'),
@@ -119,6 +130,14 @@
         }
         return li;
       }));
+    };
+    // Redrawing removes the button that was pressed, so move to the same button again, or the nearest one that works.
+    const focusAfter = (body, i) => {
+      if (!list.length) { ul.replaceWith(none()); editBtn.remove(); h1.focus(); return; }
+      const at = body.action === 'remove' ? Math.min(i, list.length - 1) : list.findIndex((s) => s.code === body.code);
+      const buttons = [...ul.children[Math.max(0, at)].querySelectorAll('button')];
+      const want = buttons[body.action === 'remove' ? 2 : body.by < 0 ? 0 : 1];
+      (want.disabled ? buttons.find((b) => !b.disabled) : want).focus();
     };
     editBtn.addEventListener('click', () => {
       editing = !editing;
@@ -133,6 +152,7 @@
   // ------------------------------------------------------------ one stop
   async function stopView(code, at) {
     const h1 = view(`Stop ${code}`);
+    const mine = viewNo;
     const meta = h('p', { class: 'muted' });
     const routeArea = h('div');
     const crossArea = h('p'); // Crossing Guide link for this stop (marked block; delete with the others to remove)
@@ -168,7 +188,7 @@
     const look = h('details', at ? { open: true } : null, h('summary', null, at ? 'Change date and time' : 'Look ahead to a date and time'), lookForm);
 
     const saveArea = h('div');
-    let lastLoad = 0, busy = false;
+    let lastLoad = 0, busy = false, tellWhenDone = false;
 
     const tick = () => {
       if (!lastLoad) return;
@@ -179,7 +199,7 @@
     function drawSave(stop) {
       const nick = h('input', { type: 'text', id: 'nick', value: stop.nick || '', autocomplete: 'off' });
       const doSave = async (action, text) => {
-        try { await api('/api/saved', { action, code, nick: nick.value }); stop.saved = action !== 'remove'; stop.nick = action === 'remove' ? '' : nick.value.trim(); drawSave(stop); setTitle(stop); announce(text); }
+        try { await api('/api/saved', { action, code, nick: nick.value }); stop.saved = action !== 'remove'; stop.nick = action === 'remove' ? '' : nick.value.trim(); if (mine !== viewNo) return; drawSave(stop); setTitle(stop); saveArea.querySelector('button').focus(); announce(text); }
         catch (err) { announce(err.message); }
       };
       const form = h('form', null,
@@ -217,17 +237,55 @@
             return;
           }
           showRouteSegments(segments, results);
+          announce(`Showing stops on route ${select.value}`);
         } catch (err) { results.replaceChildren(errorBox(err)); }
       });
       routeArea.replaceChildren(h('h2', null, 'Stops on a route'), form, results);
     }
 
+    // Buses already in the list are updated in place, so a screen reader is not moved when the times refresh.
+    const rows = new Map(); // key -> { li, link, sched, est }
+    function drawBuses(d, showMissing) {
+      const focusedAt = [...list.children].findIndex((li) => li.contains(document.activeElement));
+      const focused = focusedAt >= 0 ? document.activeElement : null;
+      if (!d.arrivals.length) { rows.clear(); list.replaceChildren(h('li', null, 'No buses found.')); }
+      const now = new Set(d.arrivals.map((a) => a.key));
+      for (const [key, row] of rows) if (!now.has(key)) { row.li.remove(); rows.delete(key); }
+      if (d.arrivals.length && !rows.size) list.replaceChildren();
+      const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+      d.arrivals.forEach((a, i) => {
+        let row = rows.get(a.key);
+        if (!row) {
+          const sched = h('span'), est = h('span');
+          const link = h('a', { href: `#/route/${encodeURIComponent(a.route)}?stop=${encodeURIComponent(code)}&headsign=${encodeURIComponent(a.headsign)}` },
+            h('div', { class: 'title' }, `${a.route} ${a.headsign}`), h('div', { class: 'times' }, sched, est));
+          row = { li: h('li', { class: 'bus' }, link), link, sched, est };
+          rows.set(a.key, row);
+        }
+        setText(row.sched, `Scheduled ${fmtTime(a.scheduled, d.at)}`);
+        const [cls, text] = a.status === 'cancelled' ? ['bad', 'Cancelled']
+          : a.status === 'skipped' ? ['bad', 'Stop skipped']
+            : a.estimated != null ? ['est', `Estimated ${fmtTime(a.estimated, d.at)}`]
+              : showMissing ? ['muted', 'No estimate'] : ['', ''];
+        row.est.className = cls;
+        row.est.hidden = !text;
+        setText(row.est, text);
+        if (list.children[i] !== row.li) list.insertBefore(row.li, list.children[i] || null);
+      });
+      // The bus you were on has left, or moved up or down: stay on it, or go to the one now in its place.
+      if (focused && document.activeElement !== focused) {
+        const next = focused.isConnected ? focused : list.children[Math.min(focusedAt, list.children.length - 1)]?.querySelector('a');
+        (next || listHead).focus();
+      }
+    }
+
     async function load(manual) {
-      if (busy) return;
+      if (manual) tellWhenDone = true;
+      if (busy) return; // the answer on its way will do
       busy = true;
-      refreshBtn.disabled = true;
       try {
         const d = await api(`/api/stop/${encodeURIComponent(code)}${at ? `?at=${encodeURIComponent(at)}` : ''}`);
+        if (mine !== viewNo) return;
         if (!lastLoad) { setTitle(d.stop); meta.textContent = stopLine(d.stop); drawSave(d.stop); drawRouteSelector(d.stop);
           // --- Crossing Guide link for this stop ---
           if (Number.isFinite(d.stop.lat) && Number.isFinite(d.stop.lon) && document.getElementById('crossings-link') && !document.getElementById('crossings-link').hidden) {
@@ -237,31 +295,23 @@
         }
         if (d.lookAhead) listHead.textContent = `Buses from ${longFmt.format(d.at)}`;
         const showMissing = !d.lookAhead || Math.abs(d.at - d.now) < 3 * 3600e3;
-        list.replaceChildren(...(d.arrivals.length ? d.arrivals.map((a) => {
-          let est;
-          if (a.status === 'cancelled') est = h('span', { class: 'bad' }, 'Cancelled');
-          else if (a.status === 'skipped') est = h('span', { class: 'bad' }, 'Stop skipped');
-          else if (a.estimated != null) est = h('span', { class: 'est' }, `Estimated ${fmtTime(a.estimated, d.at)}`);
-          else if (showMissing) est = h('span', { class: 'muted' }, 'No estimate');
-          return h('li', { class: 'bus' },
-            h('a', { href: `#/route/${encodeURIComponent(a.route)}?stop=${encodeURIComponent(code)}&headsign=${encodeURIComponent(a.headsign)}` },
-              h('div', { class: 'title' }, `${a.route} ${a.headsign}`),
-              h('div', { class: 'times' }, h('span', null, `Scheduled ${fmtTime(a.scheduled, d.at)}`), est)));
-        }) : [h('li', null, 'No buses found.')]));
+        drawBuses(d, showMissing);
         const notes = [];
         if (d.stop.label.endsWith('*')) notes.push('* The direction is a best guess.');
-        if (d.liveError) notes.push(`Live estimates are not available right now (${d.liveError}).`);
+        if (d.liveOld) notes.push('New live times could not be loaded, so the estimates may be a few minutes old.');
+        else if (d.liveError) notes.push(`Live estimates are not available right now (${d.liveError}).`);
         note.textContent = notes.join(' ');
         msg.replaceChildren();
         lastLoad = Date.now();
         tick();
-        if (manual) announce('Times updated');
+        if (tellWhenDone) announce('Times updated');
       } catch (err) {
-        msg.replaceChildren(errorBox(err));
-        if (manual) announce(err.message);
+        // The error is read out when it appears, so do not add it again every 30 seconds.
+        if (msg.textContent !== err.message) msg.replaceChildren(errorBox(err));
+        else if (tellWhenDone) announce(err.message);
       } finally {
         busy = false;
-        refreshBtn.disabled = false;
+        tellWhenDone = false;
       }
     }
 
@@ -283,6 +333,8 @@
   // ------------------------------------------------------------ find a stop
   function findView() {
     view('Find a stop');
+    const mine = viewNo;
+    let latest = 0; // only the last search may show its results
     const results = h('div');
     const show = (title, content) => {
       const h2 = h('h2', { tabindex: '-1' }, title);
@@ -290,8 +342,13 @@
       h2.focus();
     };
     const run = async (title, fn) => {
+      const no = ++latest;
+      const current = () => mine === viewNo && no === latest;
       results.replaceChildren(h('p', null, 'Searching…'));
-      try { show(title, await fn()); } catch (err) { results.replaceChildren(errorBox(err)); }
+      try {
+        const content = await fn(current);
+        if (current()) show(title, content);
+      } catch (err) { if (current()) results.replaceChildren(errorBox(err)); }
     };
 
     const q1 = h('input', { type: 'search', id: 'q-stop', autocomplete: 'off', enterkeyhint: 'search' });
@@ -300,10 +357,11 @@
       e.preventDefault();
       const q = q1.value.trim();
       if (!q) return;
-      run('Stops', async () => {
+      run('Stops', async (current) => {
         const found = await api(`/api/search?q=${encodeURIComponent(q)}`);
-        if (/^\d+$/.test(q) && found.length === 1) { location.hash = `#/stop/${found[0].code}`; return h('p', null, 'Opening…'); }
-        return stopList(found);
+        if (/^\d+$/.test(q) && found.length === 1 && current()) { location.hash = `#/stop/${found[0].code}`; return h('p', null, 'Opening…'); }
+        if (found.length < 40) return stopList(found);
+        return h('div', null, h('p', null, 'Only the first 40 stops are shown. Type more of the name to narrow it down.'), stopList(found));
       });
     });
 
@@ -324,10 +382,12 @@
     const nearBtn = h('button', { type: 'button', class: 'primary' }, 'Stops near me');
     nearBtn.addEventListener('click', () => {
       if (!navigator.geolocation) { results.replaceChildren(errorBox(new Error('This browser cannot share location.'))); return; }
+      const no = ++latest;
+      const current = () => mine === viewNo && no === latest;
       results.replaceChildren(h('p', null, 'Finding your location…'));
       navigator.geolocation.getCurrentPosition(
-        (pos) => run('Stops near you', async () => stopList(await api(`/api/near?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`))),
-        (err) => results.replaceChildren(errorBox(new Error(err.code === 1 ? 'Location permission was denied.' : 'Your location could not be found.'))),
+        (pos) => current() && run('Stops near you', async () => stopList(await api(`/api/near?lat=${pos.coords.latitude}&lon=${pos.coords.longitude}`))),
+        (err) => current() && results.replaceChildren(errorBox(new Error(err.code === 1 ? 'Location permission was denied.' : 'Your location could not be found.'))),
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
     });
 
@@ -337,12 +397,15 @@
   // ------------------------------------------------------------ route
   function routeView(initial, context = {}) {
     view(context.stop ? `Route ${initial} at stop ${context.stop}` : 'Route');
+    const mine = viewNo;
+    let latest = 0;
     const results = h('div');
     if (initial && context.stop) {
       results.append(h('p', { class: 'muted' }, 'Loading stops around your stop…'));
       main.append(results);
       api(`/api/route-stops?route=${encodeURIComponent(initial)}&stop=${encodeURIComponent(context.stop)}`)
         .then((segments) => {
+          if (mine !== viewNo) return;
           const matching = context.headsign ? segments.filter((s) => s.headsign === context.headsign) : segments;
           if (!matching.length) {
             results.replaceChildren(h('p', { class: 'muted' }, `Route ${initial} does not include this stop in the current schedule.`));
@@ -358,9 +421,11 @@
     const search = async (focus) => {
       const r = q.value.trim();
       if (!r) return;
+      const no = ++latest;
       results.replaceChildren(h('p', null, 'Loading…'));
       try {
         const dirs = await api(`/api/route?q=${encodeURIComponent(r)}`);
+        if (mine !== viewNo || no !== latest) return;
         if (!dirs.length) { results.replaceChildren(h('p', null, `No bus route ${r} found.`)); return; }
         const stopsArea = h('div');
         const h2 = h('h2', { tabindex: '-1' }, `Route ${dirs[0].route}: pick a direction`);
@@ -372,7 +437,7 @@
           } }, `${d.headsign} (${d.stops.length} stops)`)))), stopsArea);
         if (focus) h2.focus();
         history.replaceState(null, '', `#/route/${encodeURIComponent(r)}`);
-      } catch (err) { results.replaceChildren(errorBox(err)); }
+      } catch (err) { if (mine === viewNo && no === latest) results.replaceChildren(errorBox(err)); }
     };
     form.addEventListener('submit', (e) => { e.preventDefault(); search(true); });
     main.append(form, results);
@@ -385,7 +450,7 @@
     const question = hash.indexOf('?');
     const path = question < 0 ? hash : hash.slice(0, question);
     const query = question < 0 ? '' : hash.slice(question + 1);
-    const parts = path.split('/').filter(Boolean).map(decodeURIComponent);
+    const parts = path.split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
     if (parts[0] === 'stop' && parts[1]) return stopView(parts[1], new URLSearchParams(query || '').get('at'));
     if (parts[0] === 'find') return findView();
     if (parts[0] === 'route') {

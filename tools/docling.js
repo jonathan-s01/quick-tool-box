@@ -49,6 +49,9 @@ export async function doclingMode() {
   return null;
 }
 
+/** A sentence to add when Docling could only read part of a document, or ''. */
+export const partialNote = (doc) => (/PARTIAL/i.test(doc._wrapper?.status || '') ? 'Some parts of the document could not be read, so check it against the original.' : '');
+
 /**
  * Reads a PDF or image with Docling (installed, or the Docling server) and returns
  * { doc, pdf, pages }: the Docling document, a PDF version of the input, and its page count.
@@ -182,6 +185,7 @@ export default {
       const fixes = report.applied.reduce((n, e) => n + e.changes.length, 0);
       summary.push(`AI made ${plural(fixes, 'fix', 'fixes')}.`);
     }
+    if (partialNote(doc)) summary.push(partialNote(doc));
     ctx.finishMessage(summary.join(' '));
   },
 };

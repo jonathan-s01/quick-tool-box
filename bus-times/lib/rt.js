@@ -70,7 +70,8 @@ export function decodeTripUpdates(buf) {
   return { trips, feedTime };
 }
 
-const cache = { fetchedAt: 0, trips: new Map(), feedTime: 0, error: null };
+const KEEP_MS = 5 * 60 * 1000; // live times older than this are worse than none
+const cache = { fetchedAt: 0, goodAt: 0, trips: new Map(), feedTime: 0, error: null };
 let inflight = null;
 
 export async function getRealtime(url) {
@@ -81,9 +82,14 @@ export async function getRealtime(url) {
         const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'bus-times-home/1.0' } });
         if (!res.ok) throw new Error(`Live feed answered ${res.status}`);
         const { trips, feedTime } = decodeTripUpdates(Buffer.from(await res.arrayBuffer()));
-        Object.assign(cache, { trips, feedTime, error: null, fetchedAt: Date.now() });
+        Object.assign(cache, { trips, feedTime, error: null, fetchedAt: Date.now(), goodAt: Date.now() });
+        if (feedTime && Date.now() / 1000 - feedTime > 15 * 60) {
+          cache.trips = new Map();
+          cache.error = 'ETS has not updated its live times for a while';
+        }
       } catch (err) {
         cache.error = err.message || String(err);
+        if (Date.now() - cache.goodAt > KEEP_MS) cache.trips = new Map();
         cache.fetchedAt = Date.now() - 10000; // try again in about 10 seconds
       }
     })().finally(() => { inflight = null; });

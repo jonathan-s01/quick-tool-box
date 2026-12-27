@@ -84,7 +84,7 @@ except Exception as e:
     fail(f"Docling could not read this file: {e}")
 
 status = str(getattr(result, "status", ""))
-if "FAILURE" in status.upper() and not getattr(result, "document", None):
+if "FAILURE" in status.upper():  # the document is there, but empty
     errs = "; ".join(str(getattr(e, "error_message", e)) for e in getattr(result, "errors", []) or [])
     fail(f"Docling could not read this file. {errs}")
 

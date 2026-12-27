@@ -98,7 +98,7 @@ export default {
     label: 'Document',
     optional: true,
     help: 'Plain text, Markdown, PDF, Word, OpenDocument, RTF, EPUB or HTML. If you choose a file, the typed text below is ignored.',
-    accept: '.txt,.md,.pdf,.doc,.docx,.odt,.rtf,.epub,.html,.htm',
+    accept: '.txt,.md,.pdf,.docx,.odt,.rtf,.epub,.html,.htm',
   },
 
   async setup() {

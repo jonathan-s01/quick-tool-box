@@ -158,7 +158,7 @@ function render() {
     b.addEventListener('click', () => {
       const next = st.extras[n + 1] || st.extras[n - 1];
       focusFallback = next ? idFor('rm', next.id) : 'sh-item';
-      change({ type: 'removeExtra', id: e.id }, `Removed ${e.item}.`);
+      change({ type: 'removeExtra', extra: e.id }, `Removed ${e.item}.`);
     });
     li.append(b);
     ex.append(li);
@@ -244,6 +244,7 @@ async function sync() {
 function copyText(text, what) {
   const done = () => say(`Copied the ${what}.`);
   const fallback = () => {
+    const from = document.activeElement;
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.setAttribute('aria-hidden', 'true');
@@ -252,6 +253,7 @@ function copyText(text, what) {
     ta.select();
     try { document.execCommand('copy'); done(); } catch { say('Could not copy.'); }
     ta.remove();
+    from?.focus(); // copying this way moves focus, so put it back
   };
   if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
   else fallback();
@@ -269,7 +271,7 @@ $('sh-add').addEventListener('submit', (e) => {
   const item = $('sh-item').value.trim();
   if (!item) { say('Type an item first.'); $('sh-item').focus(); return; }
   const store = $('sh-store').value;
-  change({ type: 'addExtra', id: newId(), item, store }, `Added ${item}.`);
+  change({ type: 'addExtra', item, store }, `Added ${item}.`);
   $('sh-item').value = '';
   $('sh-item').focus();
 });

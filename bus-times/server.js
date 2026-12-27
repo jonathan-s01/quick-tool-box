@@ -1,6 +1,7 @@
 // Bus times: scheduled and estimated ETS bus times for saved stops. Start with: node server.js
 import http from 'node:http';
 import { pipeline } from 'node:stream';
+import { readJsonFile, writeJsonFile, oneAtATime } from './lib/json-file.js';
 import { readFile, writeFile, rename, stat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +55,7 @@ async function updateSchedule() {
     console.error('Schedule update failed:', scheduleError);
   } finally {
     updating = false;
+    if (!gtfs) setTimeout(updateSchedule, 5 * 60 * 1000).unref(); // nothing to show yet, so do not wait an hour
   }
 }
 
@@ -66,13 +68,8 @@ if ((await zipAgeHours()) > 20) updateSchedule();
 setInterval(async () => { if ((await zipAgeHours()) > 20) updateSchedule(); }, 3600e3).unref();
 
 // ---------------------------------------------------------------- saved stops
-async function readSaved() {
-  try { return JSON.parse(await readFile(SAVED, 'utf8')); } catch { return []; }
-}
-async function writeSaved(list) {
-  await writeFile(SAVED + '.tmp', JSON.stringify(list, null, 2));
-  await rename(SAVED + '.tmp', SAVED);
-}
+const readSaved = () => readJsonFile(SAVED, [], Array.isArray);
+const inTurn = oneAtATime();
 const withInfo = (s) => {
   const i = gtfs?.codeIndex.get(s.code);
   return i === undefined ? { code: s.code, nick: s.nick, label: `Stop ${s.code}`, routes: [] } : { ...stopInfo(gtfs, i), nick: s.nick };
@@ -85,6 +82,7 @@ let lastGeocode = 0;
 const geocodeCache = new Map();
 async function geocode(q) {
   const key = q.trim().toLowerCase();
+  if (!key) return [];
   if (geocodeCache.has(key)) return geocodeCache.get(key);
   const wait = lastGeocode + 1100 - Date.now();
   lastGeocode = Math.max(Date.now(), lastGeocode + 1100);
@@ -116,10 +114,43 @@ function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
+function badRequest(message) {
+  const err = new Error(message);
+  err.status = 400;
+  return err;
+}
+
 async function readBody(req) {
-  let s = '';
-  for await (const chunk of req) { s += chunk; if (s.length > 10000) throw new Error('Too much data'); }
-  return JSON.parse(s || '{}');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 10000) throw badRequest('Too much data.');
+    chunks.push(chunk);
+  }
+  try {
+    const b = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (b && typeof b === 'object') return b;
+  } catch { /* below */ }
+  throw badRequest('The request could not be read.');
+}
+
+/** Applies one change to the saved stops and returns the new list. */
+async function changeSaved(b) {
+  const code = String(b.code || '').trim();
+  if (!/^[\w-]{1,20}$/.test(code)) throw badRequest('That is not a stop number.');
+  const list = await readSaved();
+  const at = list.findIndex((s) => s.code === code);
+  const nick = String(b.nick || '').trim().slice(0, 60);
+  if (b.action === 'add' && at < 0) list.push({ code, nick });
+  if ((b.action === 'add' || b.action === 'rename') && at >= 0) list[at].nick = nick;
+  if (b.action === 'remove' && at >= 0) list.splice(at, 1);
+  if (b.action === 'move' && at >= 0) {
+    const to = at + (b.by < 0 ? -1 : 1);
+    if (to >= 0 && to < list.length) [list[at], list[to]] = [list[to], list[at]];
+  }
+  await writeJsonFile(SAVED, list);
+  return list;
 }
 
 function needSchedule(res) {
@@ -160,7 +191,8 @@ async function handle(req, res) {
 
   if (p.startsWith('/api/stop/')) {
     if (needSchedule(res)) return;
-    const code = decodeURIComponent(p.slice(10));
+    let code;
+    try { code = decodeURIComponent(p.slice(10)); } catch { throw badRequest('That is not a stop number.'); }
     const i = gtfs.codeIndex.get(code);
     if (i === undefined) return send(res, 404, { error: `There is no stop number ${code}.` });
     const now = Date.now();
@@ -174,12 +206,13 @@ async function handle(req, res) {
       at, now, lookAhead: chosen !== null,
       arrivals: arrivals(gtfs, rt, i, at, chosen === null || Math.abs(at - now) < 15 * 60e3),
       liveError: rt?.error || null,
+      liveOld: Boolean(rt?.error && rt.trips.size), // still using live times from the last few minutes
     });
   }
   if (p === '/api/search') { if (needSchedule(res)) return; return send(res, 200, searchStops(gtfs, q.get('q') || '')); }
   if (p === '/api/near') {
     if (needSchedule(res)) return;
-    const lat = +q.get('lat'), lon = +q.get('lon');
+    const lat = parseFloat(q.get('lat')), lon = parseFloat(q.get('lon'));
     if (!isFinite(lat) || !isFinite(lon)) return send(res, 400, { error: 'Missing location' });
     return send(res, 200, nearStops(gtfs, lat, lon));
   }
@@ -192,19 +225,10 @@ async function handle(req, res) {
 
   if (p === '/api/saved' && req.method === 'GET') return send(res, 200, (await readSaved()).map(withInfo));
   if (p === '/api/saved' && req.method === 'POST') {
+    // Another website cannot send this type without permission, so it cannot change your stops.
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'Send this as JSON.' });
     const b = await readBody(req);
-    const list = await readSaved();
-    const code = String(b.code || '');
-    const at = list.findIndex((s) => s.code === code);
-    const nick = String(b.nick || '').trim().slice(0, 60);
-    if (b.action === 'add' && at < 0) list.push({ code, nick });
-    if ((b.action === 'add' || b.action === 'rename') && at >= 0) list[at].nick = nick;
-    if (b.action === 'remove' && at >= 0) list.splice(at, 1);
-    if (b.action === 'move' && at >= 0) {
-      const to = at + (b.by < 0 ? -1 : 1);
-      if (to >= 0 && to < list.length) [list[at], list[to]] = [list[to], list[at]];
-    }
-    await writeSaved(list);
+    const list = await inTurn(() => changeSaved(b));
     return send(res, 200, list.map(withInfo));
   }
   send(res, 404, { error: 'Not found' });
@@ -212,7 +236,12 @@ async function handle(req, res) {
 
 http.createServer((req, res) => {
   handle(req, res).catch((err) => {
-    console.error(err);
-    if (!res.headersSent) send(res, 500, { error: err.message || 'Something went wrong' });
+    if (!err.status) console.error(err);
+    if (!res.headersSent) send(res, err.status || 500, { error: err.message || 'Something went wrong' });
   });
+}).on('error', (err) => {
+  console.error(err.code === 'EADDRINUSE' ? `Port ${PORT} is already in use. Bus times may already be running.` : `The server could not start: ${err.message}`);
+  process.exit(1);
 }).listen(PORT, HOST, () => console.log(`Bus times on http://${HOST}:${PORT}`));
+
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));

@@ -1,23 +1,33 @@
 // Quick self-check after changing code: npm run check
 // 1. Every JavaScript file parses and every Python helper compiles.
-// 2. The server starts on a spare port, and every page answers without a server error.
+// 2. The tests in tests/ and bus-times/ pass (the Python ones are skipped without PyMuPDF).
+// 3. The server starts on a spare port, and every page answers without a server error.
 // Nothing outside this folder is changed; saved data goes to a temporary folder that is removed after.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, execFile } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pymupdfCommand } from '../lib/pymupdf.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
 const fail = (msg) => { failed++; console.log(`FAIL ${msg}`); };
 const pass = (msg) => console.log(`ok   ${msg}`);
 
-const js = ['server.js', ...['lib', 'tools', 'public', 'scripts'].flatMap((d) => readdirSync(path.join(ROOT, d)).filter((f) => f.endsWith('.js') || f.endsWith('.mjs')).map((f) => path.join(d, f)))];
-for (const f of js) {
-  const r = spawnSync(process.execPath, ['--check', path.join(ROOT, f)], { encoding: 'utf8' });
-  if (r.status) fail(`${f} does not parse:\n${r.stderr}`);
-}
+const js = ['server.js', ...['lib', 'tools', 'public', 'scripts', 'bus-times', 'bus-times/lib', 'bus-times/public'].flatMap((d) => readdirSync(path.join(ROOT, d)).filter((f) => f.endsWith('.js') || f.endsWith('.mjs')).map((f) => path.join(d, f)))];
+/** Runs a program without blocking, so checks that do not depend on each other can run at the same time. */
+const start = (cmd, args) => new Promise((resolve) => {
+  execFile(cmd, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ status: err ? 1 : 0, stdout, stderr }));
+});
+
+const waiting = [...js];
+await Promise.all(Array.from({ length: 4 }, async () => {
+  for (let f = waiting.shift(); f; f = waiting.shift()) {
+    const r = await start(process.execPath, ['--check', f]);
+    if (r.status) fail(`${f} does not parse:\n${r.stderr}`);
+  }
+}));
 pass(`${js.length} JavaScript files parse`);
 const py = readdirSync(path.join(ROOT, 'helpers')).filter((f) => f.endsWith('.py'));
 const pyBin = ['python3', 'python'].find((b) => spawnSync(b, ['--version']).status === 0);
@@ -28,6 +38,19 @@ if (pyBin) {
   }
   pass(`${py.length} Python helpers compile`);
 }
+
+const testFiles = ['tests', 'bus-times/lib'].flatMap((d) => readdirSync(path.join(ROOT, d)).filter((f) => /\.test\.m?js$/.test(f)).map((f) => path.join(d, f)));
+const fitz = await pymupdfCommand();
+const [unit, pyTests] = await Promise.all([
+  start(process.execPath, ['--test', ...testFiles]),
+  fitz && start(fitz.cmd, [...fitz.pre, '-B', '-m', 'unittest', 'discover', '-s', 'tests']),
+]);
+if (unit.status) fail(`JavaScript tests failed:\n${unit.stdout}${unit.stderr}`);
+else pass('JavaScript tests');
+
+if (!pyTests) console.log('skip Python tests: PyMuPDF is not available');
+else if (pyTests.status) fail(`Python tests failed:\n${pyTests.stdout}${pyTests.stderr}`);
+else pass('Python tests');
 
 const port = 30000 + Math.floor(Math.random() * 20000);
 const data = mkdtempSync(path.join(os.tmpdir(), 'cw-check-'));
@@ -80,7 +103,7 @@ try {
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
   if (!cookie.startsWith('cw_session=')) fail('making a profile did not unlock it');
   else {
-    for (const p of ['/profile', '/profile/edit', '/profile/signature', '/forms']) {
+    for (const p of ['/profile', '/profile/edit', '/profile/signature', '/profile/matches', '/forms']) {
       const res = await fetch(base + p, { headers: { cookie }, redirect: 'manual' });
       if (res.status !== 200) fail(`GET ${p} with an unlocked profile answered ${res.status}`);
     }

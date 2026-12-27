@@ -35,9 +35,10 @@ export function arrivals(g, rt, stopIdx, atMs, live, limit = 25) {
 
   const out = [];
   for (const c of cands) {
-    const est = estimate(g, rt, c, stopIdx);
+    const est = estimate(g, rt, c, stopIdx, atMs);
     if (est === 'passed') continue;
     const item = {
+      key: `${g.tripId[c.trip]}-${c.sched}`, // the same bus keeps the same key at every refresh
       route: g.routes.get(g.tripRoute[c.trip]).short,
       headsign: g.tripHeadsign[c.trip],
       scheduled: c.sched,
@@ -58,9 +59,10 @@ function dateString(day) {
 }
 
 // Returns a time (ms), 'cancelled', 'skipped', 'passed', or null when there is no live information.
-function estimate(g, rt, c, stopIdx) {
+function estimate(g, rt, c, stopIdx, atMs) {
   const tu = rt?.trips.get(g.tripId[c.trip]);
   if (!tu || (tu.date && tu.date !== dateString(c.day))) return null;
+  if (!tu.date && Math.abs(c.sched - atMs) > 12 * 3600e3) return null; // the same trip on another day
   if (tu.canceled) return 'cancelled';
   const ts = g.tripStart[c.trip], te = g.tripStart[c.trip + 1];
   const mySeq = g.rSeq[c.r];

@@ -9,6 +9,7 @@ Plain Node.js 20+, no npm dependencies, some Python helpers. AGPL-3.0-or-later.
 ## Layout
 - `server.js` entry point; `lib/` one module per concern; `tools/` one file per tool.
 - `public/` browser files (`shopping-core.js` is shared with the server); `helpers/` Python.
+- `tests/` JavaScript and Python tests, run by the check script.
 - `scripts/` check script; `models.sh` + `scripts/models.mjs` fetch models; `docs.sh` + `scripts/sync-docs.mjs` sync docs; `searxng/` search config; `mac/` Mac network setup.
 - `bus-times/`: optional separate app, see its AGENTS.md.
 - `crossing-guide/`: not tracked here. It is developed in its own project; the copy lets it run and show up here. Do not change it from this project.
@@ -16,7 +17,7 @@ Plain Node.js 20+, no npm dependencies, some Python helpers. AGPL-3.0-or-later.
 
 ## Commands
 - Run: `npm start` (http://localhost:3210)
-- Check after any code change: `npm run check` (does not cover `bus-times/`)
+- Check after any code change: `npm run check` (also covers `bus-times/`)
 - Home server: `./setup.sh`, or `docker compose up -d --build`
 
 ## Project rules
