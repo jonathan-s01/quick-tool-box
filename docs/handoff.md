@@ -1,20 +1,26 @@
 # Handoff
 
 ## Current goal
-Set up the standard documentation structure.
+A Redactor that can be trusted, and form filling that does not guess wrong.
 
 ## Done
-- Shopping mode on the shopping list (1.15): committed, pushed and running on the home server.
-- Documentation structure added, committed and pushed.
+- Redactor: visible boxes over form fields, hidden copies, XFA data and attachments removed, stricter final check, "Also look for my saved details".
+- Form filler: new matching, remembered answers, dependants, printed blanks beside real fields, answers that do not fit are reported.
+- Profile: warnings for mistyped details, drawn signature.
+- Tried in the app with a made-up person: the DATS waiver and a sample fillable form.
+
+- AI: best local model by default, double checks for forms and the Redactor. Tested with qwen4 and qwen3-vl 4B on made-up data.
+- Another profile can sign one spot (witness). Use today's date buttons that follow the form's format.
 
 ## In progress
-- Nothing.
+- Committed on the branch redactor-forms-profile, not pushed.
 
 ## Next steps
-- None planned.
+- Try the Redactor on the T1 return that showed the problem.
+- Merge, push, then update the home server.
 
 ## Open questions
-- None.
+- Not tested: drawing a signature with VoiceOver on an iPhone, and the double checks from the home server to the Mac.
 
 ## Files touched
-- AGENTS.md, CLAUDE.md, bus-times/AGENTS.md, docs/decisions.md, docs/handoff.md, docs/plans/README.md
+- helpers/pdf_doc.py, helpers/form_tool.py, tools/redact.js, lib/profile-fields.js, lib/forms.js, lib/jobs.js, lib/ollama.js, public/form-dates.js, server.js, public/forms.js, public/style.css, scripts/check.mjs, tests/, README.md, AGENTS.md, package.json, docs/

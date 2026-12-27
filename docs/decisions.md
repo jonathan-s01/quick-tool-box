@@ -2,6 +2,26 @@
 
 Newest first. Where the day a decision was made is not known, the date is when it was first recorded in this repository.
 
+## 2026-12-27: Use the biggest local model, and only let big models double check
+- Reason: tested on made-up forms and letters. qwen4 (35 GB) had no wrong matches, found 22 of 22 private details and gave no false alarms, in about a second a page. A 4B model called 12 of 13 right answers wrong.
+- Alternatives considered: the smallest model for everything (the old default); double checking with any model.
+- Source: tests in this session; `bestModel` and `isCareful` in lib/ollama.js.
+
+## 2026-12-27: Another person's signature is taken off when the form changes
+- Reason: they agreed to the form as they saw it. Their profile is opened with their password for one signature only.
+- Alternatives considered: keeping the signature; staying unlocked for both people.
+- Source: owner's request for a witness box.
+
+## 2026-12-27: Form questions stay empty when a match is unsure
+- Reason: a wrong answer on a form is worse than an empty box, and is easy to miss with a screen reader.
+- Alternatives considered: filling in the closest match.
+- Source: docs/plans/forms-and-profile.md, approved by the owner; tests/profile-fields.test.mjs.
+
+## 2026-12-27: The Redactor removes form fields, XFA data and attachments
+- Reason: a form field is drawn on top of the page, so it covered the black box and the redaction could not be seen. XFA data and attached files can hold a full hidden copy of the answers.
+- Alternatives considered: keeping the field and only emptying it.
+- Source: owner's report about a T1 return; tests/test_redact.py.
+
 ## 2026-12-13: Bus times health check uses 127.0.0.1
 - Reason: `localhost` resolved to `::1` in the container, where the app does not listen, so Docker reported a working app as unhealthy.
 - Alternatives considered: none recorded.

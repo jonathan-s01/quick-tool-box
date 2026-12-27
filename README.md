@@ -111,6 +111,7 @@ AI clean-up fixes OCR mistakes, such as 1 read instead of l, or rn instead of m.
 
 1. Choose the document. PDFs, scans, photos, and Word, OpenDocument, RTF and text files all work. You always get a PDF back.
 2. Optional: under "Always look for these", type things you always want found, one per line, such as your name or address. This is kept in your browser on that device only, and filled in next time.
+   You can also tick "Also look for my saved details". It looks for the names, birth dates, numbers, phone numbers, email and street addresses in your profile. Unlock your profile first. It is off until you tick it.
 3. Choose Find private information. Scanned pages get a hidden text layer first (OCRmyPDF), so their text can be found.
 4. When it finishes, the Found items heading lists everything found. Each group (Social insurance numbers, Names and so on) is a fieldset, and each item is a checkbox with the text, how many times it appears, the pages, and the words around it. Everything is ticked except "Other dates", because most dates on a tax slip are not private.
 5. Untick anything to keep. Optionally type other text to remove. Choose Make redacted PDF.
@@ -119,15 +120,20 @@ How it removes things:
 
 - The text under each black box is deleted from the file, not just covered. The old text is also thrown out of the file when it is saved, so it cannot be recovered.
 - On scans, the picture itself is blacked out under each box.
-- Answers typed into fillable form fields are cleared if they hold removed text.
-- Comments and document details (such as Author) that contain removed text are cleared.
+- A fillable form field that holds removed text is taken out, and the black box goes in its place. Other places that show the same answer go too.
+- Some PDFs hold hidden copies, such as white text or form data that is never shown. The Found items list says how many you can see and how many are hidden. Hidden copies are deleted without a black box.
+- Comments, bookmarks, picture descriptions and document details (such as Author) that contain removed text are cleared. The XFA part of a form and any files attached inside the PDF are always taken out, because they can hold a full copy of your answers.
 - Everything else is untouched: the rest of the text layer, fonts, lines and form boxes stay, so the document still looks official and a screen reader can still read it.
 - If "Write what was removed" is on, each box gets a small white label such as "SIN removed". Your screen reader reads these labels where the text used to be, which is a quick way to check the result. Very small boxes get no label.
-- After saving, the new PDF is opened again and searched for every removed item. The result message says "Check passed", or warns you and lists anything that can still be found.
+- With a big model such as qwen4, "Double check the finished PDF with AI" reads the new PDF and lists anything private that still seems to be there. It does not remove those by itself.
+- After saving, the new PDF is opened again. Its text and the data inside the file are searched for every removed item, and each black box is checked to be really visible. The result message says "Check passed", or warns you about anything that can still be found, any box that cannot be seen, and any text you typed that was not in the document.
 
 How things are found:
 
-- Numbers, email addresses, phone numbers, postal codes, dates and most street addresses are found with patterns. Social insurance numbers and card numbers are checked with the check digit they use, so most random numbers are not listed.
+- Numbers, email addresses, phone numbers, postal codes, dates and most street addresses are found with patterns. Social insurance numbers and card numbers are checked with the check digit they use, so most random numbers are not listed. Social insurance numbers with each digit in its own box are found too.
+- ID numbers need a word such as "number" or a colon after their name, so amounts on a tax return are not listed as IDs.
+- An account, ID or phone number found once is then looked for on every page. Names are also looked for in other orders, such as "Smith, Jane".
+- You get a warning about pages that are mostly a picture, and pages the AI gave no answer for.
 - Names, and addresses the patterns miss, are found by an AI model in Ollama, one page at a time. Nothing is sent to the internet.
 - No automatic search is perfect. Always skim the result before sharing it.
 
@@ -157,12 +163,15 @@ Profiles:
 - Everything in a profile is encrypted: your details, your signature, the forms you upload, your answers and the filled PDFs. The password and recovery code are never stored. Technically: a random key per profile, AES-256-GCM, and the key is locked with scrypt from your password and from your recovery code.
 - After unlocking, the profile stays unlocked in that browser only. It locks after 15 minutes without use, with Lock now, or when the server restarts.
 - After 5 wrong passwords, you have to wait before trying again, and the wait gets longer.
-- Edit my details has a fieldset for each group (name, birth and identity, contact, address, spouse, dependants, work, banking, emergency contact) and a box for your own items, one per line, such as Student ID: 1234567.
+- Edit my details has a fieldset for each group (name, birth and identity, contact, address, spouse, work, banking, emergency contact), one for each dependant, and a box for your own items, one per line, such as Student ID: 1234567.
+- When you save, details that look mistyped (a SIN with a wrong digit, a date that does not exist, a short phone number) give a warning. They are still saved.
+- Remembered answers to form questions lists what it learned from your forms. You can change or forget each one.
 - Set REQUIRE_LOGIN=1 to make every page need an unlocked profile.
 
 Your signature:
 
-- My signature takes a photo or scan of your signature on paper, or a black on white image. It evens out shadows, removes the paper, makes the background see-through, crops to the ink, and tells you if the background was not fully removed.
+- Draw my signature is a box to sign in with a finger, a pen or the mouse. With VoiceOver on an iPhone, double-tap and hold in the box, then sign.
+- My signature also takes a photo or scan of your signature on paper, or a black on white image. It evens out shadows, removes the paper, makes the background see-through, crops to the ink, and tells you if the background was not fully removed.
 - It is never added on its own. Each form lists every place to sign, with the words above it that you are agreeing to, and you tick each one.
 
 Filling in a form:
@@ -172,7 +181,10 @@ Filling in a form:
 3. Each section of the form is a heading, with the form's instructions for it under the heading. Each question is a real form control with the form's own wording as its label. Under each one: where the answer came from (your profile, matched by AI, already on the form), the wording near it, the date format, the length limit and the page.
 4. Already on the form lists answers someone else typed, pictures, drawn ink and comments, with the nearest label, for example "near: Witness signature". Read handwriting and pictures with AI sends a picture of each one to a vision model in Ollama and adds what it reads. You cannot change these, only read them.
 5. Signatures: each place to sign is a fieldset with "What you are signing" and a Sign here checkbox. A date next to it is filled with today's date if empty.
-6. Save answers keeps a draft. Make filled PDF saves, fills the PDF and checks it.
+   A place to sign that is for someone else, such as a witness, has a link called Let another profile sign here. The other person reads what they are signing, chooses their own profile and types its password. Their profile is only open for that one signature, and their name and today's date are filled in. If you change the form afterwards, their signature is taken off and they have to sign again.
+   Date questions have a Use today's date button. It writes the date the way the form asks: from the box's own rule, the words in or near the question, or one format stated for the whole form. If the form does not say, it uses year-month-day and tells you. Separate day, month and year boxes are filled with one button. Birth dates have no button.
+6. If a question got the wrong detail, or none, open "Choose which saved detail answers each question" at the end of the form page. Your choice is remembered for the same question on other forms. Typing an answer that is exactly one of your saved details is remembered too.
+7. Save answers keeps a draft. Make filled PDF saves, fills the PDF and checks it.
 
 What the check does:
 
@@ -180,6 +192,7 @@ What the check does:
 - Every page of the original and the filled PDF is drawn as a picture and compared. Any change outside your answers and signatures fails the check and lists the page.
 - Every answer is read back from the new file and compared with what you typed.
 - Required questions that are still empty are listed.
+- Answers that do not fit are listed. Letters are made smaller first, down to size 6.
 - Open a summary of every question and answer gives a page with each section as a heading and each question and answer, to skim before sending.
 - After that, Save answers to your profile offers new or changed answers, ticked only when the profile item is empty.
 
@@ -187,9 +200,14 @@ Kinds of forms:
 
 - Fillable PDFs work best. Only the field answers change.
 - Forms without fields (printed-style): blanks are found from lines, underscores and boxes, and your answers are written on top in those places. Check these, because a blank can be missed.
+- Forms with both: printed blanks beside the real fields, such as a signature line, are found too.
 - XFA forms (Adobe-only, common on federal forms): the page explains what that means. If the form also has normal fields, you can choose Remove the XFA part. That changes the file, keeps the original, and the check then compares against the changed file. Forms that are only XFA cannot be filled.
 
-AI and privacy: matching questions to your profile uses rules first. "Also use AI to match questions" sends only the wording of the questions, never your answers, to Ollama on your own computer or server. Choose models with FORM_TEXT_MODEL and FORM_VISION_MODEL, otherwise the first one found is used.
+How questions are matched: the whole question has to be about the saved detail, so "State your reason" does not get your province. Section headings such as "Child 1" or "Emergency contact" say who a question is about. Questions about a witness, doctor or landlord stay empty. When it is not sure, it leaves the question empty.
+
+AI and privacy: matching questions to your profile uses rules first. "Also use AI to match questions" sends only the wording of the questions, never your answers, to Ollama on your own computer or server. With a big model, the AI also double checks every match and marks the ones it doubts. It sees the question and the name of the detail, such as "Phone number", not your answer.
+
+Which model is used: on a Mac with Ollama, the biggest general model that fits in memory, for example qwen4. On the home server's processor, the smallest suitable one. To choose, set AI_BEST_MODEL, or FORM_TEXT_MODEL and FORM_VISION_MODEL for forms only. The double checks only run with a model bigger than about 12 GB, because small ones give too many false alarms.
 
 ## Text to speech (Kokoro)
 
@@ -644,6 +662,8 @@ The Shopping list page (/shopping, also in the top menu) is one list shared by e
 
 ## Changes
 
+- 1.17: AI double check for forms and the Redactor, the most careful model by default, another profile can sign the witness part, and Use today's date buttons.
+- 1.16: Redactor boxes show over form fields, and hidden copies are removed. Better matching of form questions, remembered answers, dependants, drawn signatures, and printed blanks on fillable forms.
 - 1.15: Shopping mode on the Shopping list page.
 - 1.14: Shared shopping list page (/shopping).
 - 1.13: Renamed from CLI Wrappers to Quick Tool Box. Speech to text works on the home server (whisper.cpp is built into the container; models are kept in data/whisper-models). Your network details moved to .env: ALLOWED_NETWORKS applies to Quick Tool Box and Bus times, LLM_BIND controls who can reach the AI models, and ./setup.sh asks for your addresses instead of assuming them. Bus times added (Edmonton, optional). iPhone shares use the header X-Quick-Tool-Box (X-CLI-Wrappers still works). Licensed under the AGPL.

@@ -134,6 +134,15 @@ class PageText:
         return norm(" ".join(out))[-maxchars:]
 
 
+def near_date_format(pt, r):
+    """A format such as (YYYY-MM-DD) printed beside, above or below a box."""
+    for text in (pt.right_of(r, 60), pt.below(r), pt.above(r), pt.left_of(r)):
+        m = DATE_FORMAT_RE.search(text)
+        if m:
+            return m.group(0)
+    return ""
+
+
 def clean_label(s):
     s = norm(s).strip(" :.*_-")
     s = re.sub(r"_{2,}", "", s).strip()
@@ -225,6 +234,7 @@ def analyze(doc):
             else:
                 label = tip or left or above or below or pretty_name(wd.field_name)
                 kind = {"ComboBox": "select", "ListBox": "select", "Text": "text"}.get(t, "text")
+            hint = (box_date_format(doc, wd) or near_date_format(pt, r)) if t == "Text" else ""
             value = wd.field_value
             if kind == "checkbox":
                 value = bool(value) and str(value) not in ("Off", "False")
@@ -234,6 +244,7 @@ def analyze(doc):
                      multiline=bool(flags & 4096) if kind == "text" else False,
                      comb=bool(flags & (1 << 24)) if kind == "text" else False,
                      options=list(wd.choice_values or []) if kind == "select" else [],
+                     dateHint=hint,
                      value=value if value not in (None, "") else ("" if kind != "checkbox" else False))
             if kind == "text" and SIG_RE.search(label) and not DATE_RE.search(label):
                 f["kind"] = "signature"
@@ -255,9 +266,9 @@ def analyze(doc):
             "value": next((w["on"] for w in g["widgets"] if w["checked"]), ""),
         })
 
-    flat = not any(f for f in fields)
-    if flat:
-        fields.extend(find_blanks(doc, pages))
+    # Some forms have real fields and also printed blanks without one, often the signature lines.
+    flat = not fields
+    fields.extend(find_blanks(doc, pages, used_rects))
 
     fields.sort(key=lambda f: (f["page"], round(f["rect"][1] / 4), f["rect"][0]))
     for f in fields:
@@ -296,6 +307,12 @@ def analyze(doc):
         f["dateField"] = date
         sigs.append(f["id"])
 
+    # "All dates are DD/MM/YYYY" once at the top counts for boxes that say nothing themselves.
+    stated = {re.sub(r"[^a-z]", "", m.group(0).lower()): m.group(0) for pt in pages for m in DATE_FORMAT_RE.finditer(" ".join(l[1] for l in pt.lines))}
+    if len(stated) == 1:
+        for f in fields:
+            f["formDateHint"] = next(iter(stated.values()))
+
     existing = find_existing(doc, pages, fields)
     return {
         "pages": doc.page_count,
@@ -310,16 +327,85 @@ def analyze(doc):
     }
 
 
-def find_blanks(doc, pages):
-    """Blanks on forms without real fields: underscore runs, drawn lines and empty boxes."""
+def underscore_runs(page):
+    """(rect, text before, text after) for every run of underscores, even one glued to
+    other characters, such as "202____" or "______,"."""
+    for b in page.get_text("rawdict").get("blocks", []):
+        for ln in b.get("lines", []):
+            chars = [c for s in ln.get("spans", []) for c in s.get("chars", [])]
+            text = "".join(c["c"] for c in chars)
+            for m in re.finditer(r"_{4,}", text):
+                r = fitz.Rect()
+                for c in chars[m.start():m.end()]:
+                    r |= fitz.Rect(c["bbox"])
+                yield r, text[:m.start()], text[m.end():]
+
+
+def date_label(before, after):
+    """Label for the blanks in "on the ___ day of ______, 20___"."""
+    year = re.search(r"\b((?:19|20)\d?)$", before.rstrip())
+    if year:
+        return f"Year, digits after the printed {year.group(1)}"
+    if re.match(r"\W*day of\b", after, re.I):
+        return "Day"
+    if re.search(r"\bday of\W*$", before, re.I):
+        return "Month"
+    return ""
+
+
+DATE_FORMAT_RE = re.compile(r"(?<![a-z])(?:[yadj]{1,4}|m{1,4})[ ,./-]{1,3}(?:m{1,4}|[dj]{1,2})[ ,./-]{1,3}(?:[ya]{2,4}|[dj]{1,2})(?![a-z])"
+                            r"|\b(?:YYYYMMDD|DDMMYYYY|MMDDYYYY|AAAAMMJJ|JJMMAAAA)\b", re.I)
+
+
+def field_scripts(doc, xref):
+    """The format and typing scripts of a field, also when they are on the parent it belongs to."""
+    out = []
+    for _ in range(5):
+        for key in ("AA/F/JS", "AA/K/JS"):
+            kind, val = doc.xref_get_key(xref, key)
+            if kind == "string":
+                out.append(val)
+            elif kind == "xref":
+                out.append((doc.xref_stream(int(val.split()[0])) or b"").decode("latin-1"))
+        kind, parent = doc.xref_get_key(xref, "Parent")
+        if kind != "xref":
+            break
+        xref = int(parent.split()[0])
+    return out
+
+
+def box_date_format(doc, wd):
+    """The date format a form field enforces itself (Acrobat's AFDate rules), or ""."""
+    names = ["m/d", "m/d/yy", "mm/dd/yy", "mm/yy", "d-mmm", "d-mmm-yy", "dd-mmm-yy", "yy-mm-dd", "mmm-yy", "mmmm-yy",
+             "mmm d, yyyy", "mmmm d, yyyy", "m/d/yy h:MM tt", "m/d/yy HH:MM"]
+    for script in field_scripts(doc, wd.xref):
+        m = re.search(r"AFDate_\w+Ex\(\s*[\"']([^\"']+)", script or "")
+        if m:
+            return m.group(1)
+        m = re.search(r"AFDate_\w+\(\s*(\d+)\s*\)", script or "")
+        if m and int(m.group(1)) < len(names):
+            return names[int(m.group(1))]
+    return ""
+
+
+BLANK_WORDS = re.compile(r"\b(name|signature|signed|date|address|phone|telephone|initials?|email|title|city|postal)\b", re.I)
+
+
+def find_blanks(doc, pages, taken=None):
+    """Blanks without a real field: underscore runs, drawn lines and empty boxes.
+    taken: page -> places of real fields. On a form that has those, most lines and boxes are only
+    decoration, so only underscores and lines with a caption such as "Signature" count."""
     out = []
     n = 0
     for pi, page in enumerate(doc):
         pt = pages[pi]
         cands = []
-        for wr, t in pt.words:
-            if re.fullmatch(r"_{4,}[:.]?", t):
-                cands.append(("line", fitz.Rect(wr.x0, wr.y0, wr.x1, wr.y1)))
+        around = {}  # underscore blank -> printed text before and after it on its line
+        for r, before, after in underscore_runs(page):
+            if any(wr.contains((r.tl + r.br) / 2) for wr in pt.widget_rects):
+                continue
+            around[tuple(r)] = (before, after)
+            cands.append(("line", r))
         try:
             drawings = page.get_drawings()
         except Exception:  # noqa: BLE001
@@ -339,32 +425,52 @@ def find_blanks(doc, pages):
                         cands.append(("check", r))
                     elif r.width >= 40 and 12 <= r.height <= 40:
                         cands.append(("box", r))
+        real = (taken or {}).get(pi, [])
         seen = []
         for kind, r in cands:
+            # A real field sits on this blank already.
+            if any(min(q.x1, r.x1) - max(q.x0, r.x0) > 0.25 * min(q.width, r.width) and q.y0 - 5 < r.y1 and q.y1 + 5 > r.y0 for q in real):
+                continue
+            if taken and tuple(r) not in around and (kind != "line" or r.width > page.rect.width * 0.7):
+                continue
             if any(abs(r.x0 - s.x0) < 3 and abs(r.y1 - s.y1) < 3 and abs(r.x1 - s.x1) < 6 for s in seen):
                 continue
             inner = fitz.Rect(r.x0 + 1, r.y0 + 1, r.x1 - 1, r.y1 - 1)
             if kind in ("box", "check") and pt.text_in(inner):
                 continue
-            if kind == "line":
-                # A line under existing text is an underline or a table border, not a blank.
-                if pt.text_in(fitz.Rect(r.x0 + 2, r.y1 - 12, r.x1 - 2, r.y1 - 1)) and not re.fullmatch(r"_+[:.]?", pt.text_in(fitz.Rect(r.x0 + 2, r.y1 - 12, r.x1 - 2, r.y1 - 1))):
+            if kind == "line" and tuple(r) not in around:
+                # A drawn line under existing text is an underline or a table border, not a blank.
+                # Only text sitting on the line counts: a caption just below it overlaps the box too.
+                band = fitz.Rect(r.x0 + 2, r.y1 - 12, r.x1 - 2, r.y1 - 0.5)
+                if any(band.contains((wr.tl + wr.br) / 2) and not re.fullmatch(r"_+\W?", t) for wr, t in pt.words):
                     continue
             seen.append(r)
+            date = date_label(*around[tuple(r)]) if tuple(r) in around else ""
             if kind == "check":
                 label = clean_label(pt.right_of(r)) or clean_label(pt.left_of(r))
             else:
-                label = clean_label(pt.left_of(r)) or clean_label(pt.below(r)) or clean_label(pt.above(r, 14))
+                below = clean_label(pt.below(r))
+                # A caption such as "(Name of applicant)" says more than the words before the blank.
+                caption = re.fullmatch(r"\(([^()]*\b(?:name|signature|date|address)\b[^()]*)\)", below, re.I)
+                label = date or (caption.group(1) if caption else clean_label(pt.left_of(r)) or below or clean_label(pt.above(r, 14)))
             if not label:
+                continue
+            if taken and tuple(r) not in around and not (BLANK_WORDS.search(label) and len(label) < 60):
                 continue
             n += 1
             f = {"id": f"b{n}", "page": pi + 1, "rect": R(r), "xref": 0, "name": "", "required": False, "readonly": False,
                  "label": label, "context": "", "maxlen": 0, "multiline": kind == "box" and r.height > 30, "comb": False,
-                 "options": [], "value": "", "flat": True,
+                 "options": [], "value": "", "flat": True, "dateHint": near_date_format(pt, r) if kind != "check" else "",
                  "kind": "checkbox" if kind == "check" else ("signature" if SIG_RE.search(label) and not DATE_RE.search(label) else "text")}
             if f["kind"] == "checkbox":
                 f["value"] = False
             out.append(f)
+    # Two blanks can share a caption; number them so they can be told apart when read aloud.
+    labels = [f["label"] for f in out]
+    for i, f in enumerate(out):
+        total = labels.count(f["label"])
+        if total > 1:
+            f["label"] += f" ({labels[:i + 1].count(f['label'])} of {total})"
     return out
 
 
@@ -446,6 +552,38 @@ def fit_size(text, width, start=10.0, minimum=6.0):
     return size
 
 
+def not_printable(text):
+    """Letters the built-in form font does not have, such as the L with a stroke."""
+    return sorted({c for c in text if c not in "\n\r\t" and not c.encode("cp1252", "ignore")})
+
+
+def lines_needed(text, width, size):
+    """How many lines a text takes in a box of this width."""
+    total = 0
+    for para in text.split("\n"):
+        total += 1
+        row = ""
+        for word in para.split(" "):
+            longer = f"{row} {word}" if row else word
+            if row and fitz.get_text_length(longer, fontname="helv", fontsize=size) > width:
+                total += 1
+                row = word
+            else:
+                row = longer
+    return total
+
+
+def fit_box(text, width, height, start=9.0, minimum=6.0):
+    """Largest font size that fits the text in a box with several lines, or None."""
+    size = start
+    while size >= minimum:
+        longest = max((fitz.get_text_length(w, fontname="helv", fontsize=size) for w in text.split()), default=0)
+        if longest <= width and lines_needed(text, width, size) * size * 1.4 <= height:
+            return size
+        size -= 0.5
+    return None
+
+
 def fill(path_in, plan, path_out):
     import shutil
     shutil.copyfile(path_in, path_out)
@@ -457,9 +595,16 @@ def fill(path_in, plan, path_out):
         for wd in page.widgets() or []:
             by_xref[wd.xref] = (page.number, wd)
     touched = []  # rects changed, per page
+    problems = []  # answers that are cut off, too small to read, or missing letters
+
+    def problem(item, why):
+        problems.append({"label": item.get("label", ""), "why": why})
+
     for item in plan.get("fields", []):
         kind = item["kind"]
         val = item.get("value")
+        if kind == "text" and not_printable(str(val or "")):
+            problem(item, "these letters cannot be written on the form: " + " ".join(not_printable(str(val))))
         if item.get("flat"):
             page = doc[item["page"] - 1]
             r = fitz.Rect(item["rect"])
@@ -473,10 +618,21 @@ def fill(path_in, plan, path_out):
                 continue
             if item.get("multiline") and r.height > 20:
                 box = fitz.Rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 1)
-                page.insert_textbox(box, text, fontsize=9, fontname="helv")
+                size = fit_box(text, box.width, box.height)
+                if size is None:
+                    problem(item, "it is too long for the space.")
+                    size = 6
+                # Nothing at all is written when a text box is too small, so make it as tall as needed.
+                tall = fitz.Rect(box.x0, box.y0, box.x1, max(box.y1, box.y0 + lines_needed(text, box.width, size) * size * 1.6 + 4))
+                page.insert_textbox(tall, text, fontsize=size, fontname="helv")
+                r = r | tall
             else:
                 size = fit_size(text, r.width)
+                wide = fitz.get_text_length(text, fontname="helv", fontsize=size)
+                if wide > r.width + 1:
+                    problem(item, "it is too long for the space, and runs past the end.")
                 page.insert_text((r.x0 + 2, r.y1 - 2.5), text, fontsize=size, fontname="helv")
+                r = fitz.Rect(r.x0, r.y0, max(r.x1, r.x0 + 2 + wide), r.y1)
             touched.append([item["page"], R(r)])
             continue
         if kind == "radio":
@@ -501,17 +657,32 @@ def fill(path_in, plan, path_out):
             if text == "":
                 continue
             wd.field_value = text
+            comb = (wd.field_flags or 0) & (1 << 24)
+            if wd.text_maxlen and len(text) > wd.text_maxlen:
+                problem(item, f"it has {len(text)} characters, and the box takes {wd.text_maxlen}.")
+            elif not comb:
+                room = fitz.Rect(wd.rect)
+                if (wd.field_flags or 0) & 4096:
+                    size = fit_box(text, room.width - 6, room.height - 4, start=wd.text_fontsize or 10.0)
+                else:
+                    size = fit_size(text, room.width - 3, start=wd.text_fontsize or min(12.0, max(6.0, room.height * 0.7)))
+                    if fitz.get_text_length(text, fontname="helv", fontsize=size) > room.width - 2:
+                        size = None
+                if size is None:
+                    problem(item, "it is too long for the box.")
+                    size = 6
+                if wd.text_fontsize and size < wd.text_fontsize:
+                    wd.text_fontsize = size
         wd.update()
         touched.append([pn + 1, R(wd.rect)])
 
-    sig_png = plan.get("signaturePng")
     for s in plan.get("signatures", []):
         page = doc[s["page"] - 1]
         r = fitz.Rect(s["rect"])
         if s.get("flat") or r.height < 24:
             r = fitz.Rect(r.x0, r.y1 - 34, r.x1, r.y1 - 1)  # space above a signature line
         r = fitz.Rect(r.x0 + 1, r.y0 + 1, r.x1 - 1, r.y1 - 1)
-        page.insert_image(r, filename=sig_png, keep_proportion=True, overlay=True)
+        page.insert_image(r, filename=s["png"], keep_proportion=True, overlay=True)
         touched.append([s["page"], R(r)])
     try:
         doc.saveIncr()
@@ -522,7 +693,7 @@ def fill(path_in, plan, path_out):
         doc.close()
         shutil.move(tmp, path_out)
         incremental = False
-    print("RESULT " + json.dumps({"incremental": incremental, "touched": touched}), flush=True)
+    print("RESULT " + json.dumps({"incremental": incremental, "touched": touched, "doesNotFit": problems}), flush=True)
 
 
 # ---------------------------------------------------------------- checking

@@ -11,7 +11,7 @@ import { readOptions } from './lib/options.js';
 import { HOST, PORT, LOCAL_ONLY, addressAllowed, hostAllowed, originAllowed } from './lib/access.js';
 import { continueJob } from './lib/review.js';
 import { menuLibrary } from './lib/menu-library.js';
-import { formsAndProfile, loginGate } from './lib/forms.js';
+import { formsAndProfile, loginGate, savedDetails } from './lib/forms.js';
 import { statusPage } from './lib/status.js';
 import { findRoutes } from './lib/find.js';
 import { shoppingRoutes } from './lib/shopping.js';
@@ -37,6 +37,7 @@ const STATIC = {
   '/static/style.css': ['public/style.css', 'text/css; charset=utf-8'],
   '/static/app.js': ['public/app.js', 'text/javascript; charset=utf-8'],
   '/static/forms.js': ['public/forms.js', 'text/javascript; charset=utf-8'],
+  '/static/form-dates.js': ['public/form-dates.js', 'text/javascript; charset=utf-8'],
   '/static/find.js': ['public/find.js', 'text/javascript; charset=utf-8'],
   '/static/shopping.js': ['public/shopping.js', 'text/javascript; charset=utf-8'],
   '/static/shopping-core.js': ['public/shopping-core.js', 'text/javascript; charset=utf-8'],
@@ -197,7 +198,12 @@ async function handle(req, res) {
         return json(res, 400, { error: err.message, field: err.field ? (err.field === 'file' ? 'file' : `opt-${err.field}`) : undefined });
       }
     }
-    const job = await startJob(tool, options, upload);
+    let details = null;
+    if (tool.usesProfile && options.useProfile) {
+      details = await savedDetails(req);
+      if (!details) return json(res, 400, { error: 'To look for your saved details, unlock your profile first: open Profile in the top menu. Or untick that choice.', field: 'opt-useProfile' });
+    }
+    const job = await startJob(tool, options, upload, null, details);
     return json(res, 202, publicJob(job));
   }
 

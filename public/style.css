@@ -95,3 +95,5 @@ input.wide, textarea { width: 100%; max-width: 40rem; }
 #sh-stores .fold { width: 100%; text-align: left; background: var(--panel); color: var(--fg); }
 #sh-stores .fold::after { content: " \25BE" / ""; }
 #sh-stores .fold[aria-expanded="false"]::after { content: " \25B8" / ""; }
+
+.pad { display: block; width: 100%; max-width: 38rem; height: auto; background: #fff; border: 2px solid var(--border); touch-action: none; cursor: crosshair; margin: 0.5rem 0; }

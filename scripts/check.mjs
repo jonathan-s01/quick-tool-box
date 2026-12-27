@@ -1,12 +1,14 @@
 // Quick self-check after changing code: npm run check
 // 1. Every JavaScript file parses and every Python helper compiles.
-// 2. The server starts on a spare port, and every page answers without a server error.
+// 2. The tests in tests/ pass (the Python ones are skipped without PyMuPDF).
+// 3. The server starts on a spare port, and every page answers without a server error.
 // Nothing outside this folder is changed; saved data goes to a temporary folder that is removed after.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pymupdfCommand } from '../lib/pymupdf.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 let failed = 0;
@@ -27,6 +29,18 @@ if (pyBin) {
     if (r.status) fail(`helpers/${f} does not compile:\n${r.stderr}`);
   }
   pass(`${py.length} Python helpers compile`);
+}
+
+const unit = spawnSync(process.execPath, ['--test', ...readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.mjs')).map((f) => path.join('tests', f))], { cwd: ROOT, encoding: 'utf8' });
+if (unit.status) fail(`JavaScript tests failed:\n${unit.stdout}${unit.stderr}`);
+else pass('JavaScript tests');
+
+const fitz = await pymupdfCommand();
+if (!fitz) console.log('skip Python tests: PyMuPDF is not available');
+else {
+  const r = spawnSync(fitz.cmd, [...fitz.pre, '-B', '-m', 'unittest', 'discover', '-s', 'tests'], { cwd: ROOT, encoding: 'utf8' });
+  if (r.status) fail(`Python tests failed:\n${r.stdout}${r.stderr}`);
+  else pass('Python tests');
 }
 
 const port = 30000 + Math.floor(Math.random() * 20000);
@@ -80,7 +94,7 @@ try {
   const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
   if (!cookie.startsWith('cw_session=')) fail('making a profile did not unlock it');
   else {
-    for (const p of ['/profile', '/profile/edit', '/profile/signature', '/forms']) {
+    for (const p of ['/profile', '/profile/edit', '/profile/signature', '/profile/matches', '/forms']) {
       const res = await fetch(base + p, { headers: { cookie }, redirect: 'manual' });
       if (res.status !== 200) fail(`GET ${p} with an unlocked profile answered ${res.status}`);
     }
